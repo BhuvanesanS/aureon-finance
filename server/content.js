@@ -98,7 +98,8 @@ export function validateContent(input) {
 
   // Hero validation
   const hero = input.hero ?? defaultContent.hero ?? {}
-  const heroImage = text(hero.image ?? defaultContent.hero?.image, 500)
+  const rawHeroImage = text(hero.image ?? defaultContent.hero?.image, 500)
+  const heroImage = rawHeroImage === '/mubsa-market-learning-hero.png' ? '/client-founder.jpg' : rawHeroImage
   if (!imageValid(heroImage)) throw new Error('Hero image must be a valid HTTPS URL or local image path.')
   const workshopImage = text(hero.workshopImage ?? defaultContent.hero?.workshopImage, 500)
   if (!imageValid(workshopImage)) throw new Error('Workshop image must be a valid HTTPS URL or local image path.')
@@ -106,7 +107,7 @@ export function validateContent(input) {
     kicker: text(hero.kicker ?? defaultContent.hero?.kicker ?? 'MARKET INTELLIGENCE · STRATEGIC ANALYSIS · RISK DISCIPLINE', 200),
     title: required(hero.title ?? defaultContent.hero?.title ?? "Don't just follow the market.\nLearn to read it.", 300, 'hero headline'),
     text: text(hero.text ?? defaultContent.hero?.text ?? '', 2000),
-    image: heroImage || '/mubsa-market-learning-hero.png',
+    image: heroImage || '/client-founder.jpg',
     workshopImage: workshopImage || '/mubsa-workshop-learning.png',
     primaryCtaText: text(hero.primaryCtaText ?? defaultContent.hero?.primaryCtaText ?? 'Join MARKET DNA', 60),
     primaryCtaLink: text(hero.primaryCtaLink ?? defaultContent.hero?.primaryCtaLink ?? '/webinar', 200),

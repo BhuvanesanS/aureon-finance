@@ -911,7 +911,12 @@ export default function MubsaExperience() {
 
                 <div className="m-hero-image">
                   <img
-                    src={content.hero?.image || founder}
+                    src={
+                      content.hero?.image &&
+                      content.hero.image !== '/mubsa-market-learning-hero.png'
+                        ? content.hero.image
+                        : (content.about?.founderMentorImage || founder)
+                    }
                     alt={content.about?.founderName ? `${content.about.founderName}, ${content.about.founderRole}` : 'Mubarak Ahmad, Founder & Academic Director'}
                     fetchPriority="high"
                     width="960"

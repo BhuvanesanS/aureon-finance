@@ -38,7 +38,12 @@ test('admin can upload images and fully manage website branding, hero, about, an
   }
 
   try {
-    // 1. Sign in as admin
+    // 1. Verify default hero portrait uses Mubarak Ahmad's photo
+    const initialSite = await call('/api/site-content')
+    assert.equal(initialSite.status, 200)
+    assert.equal(initialSite.data.content.hero.image, '/client-founder.jpg')
+
+    // 1b. Sign in as admin
     const login = await call('/api/admin/login', 'POST', { email: 'admin@example.test', password })
     assert.equal(login.status, 200)
     cookie = login.cookie.split(';')[0]
@@ -169,6 +174,17 @@ test('admin can upload images and fully manage website branding, hero, about, an
 
     const updatedMediaList = await call('/api/admin/media', 'GET', null, true)
     assert.ok(!updatedMediaList.data.items.some(m => m.id === uploadedMediaId))
+
+    // 7. Legacy stock hero path normalizes to founder portrait
+    const legacyPut = await call('/api/admin/content', 'PUT', {
+      ...liveContent,
+      hero: {
+        ...liveContent.hero,
+        image: '/mubsa-market-learning-hero.png'
+      }
+    }, true)
+    assert.equal(legacyPut.status, 200)
+    assert.equal(legacyPut.data.hero.image, '/client-founder.jpg')
 
   } finally {
     if (uploadedUrl) {

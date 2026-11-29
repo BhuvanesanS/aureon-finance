@@ -330,7 +330,11 @@ export function createApiServer() {
       const store = await readStore()
       const webinars = store.webinars.filter((item) => item.status === 'published' && Date.parse(item.startsAt) > Date.now()).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
       const spotlights = (store.spotlights || []).filter((item) => item.status === 'published' && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()))
-      const content = { ...defaultContent, ...store.settings.content }
+      const rawContent = { ...defaultContent, ...store.settings.content }
+      const content =
+        rawContent.hero?.image === '/mubsa-market-learning-hero.png'
+          ? { ...rawContent, hero: { ...rawContent.hero, image: '/client-founder.jpg' } }
+          : rawContent
       const evergreenSlides = content.courses.map(course => ({ id: `course-${course.slug}`, type:'promotion', label:'COURSE SPOTLIGHT', title:course.name, description:course.description, ctaLabel:'Explore course', href:`/courses/${course.slug}` }))
       const slides = [
         ...webinars.map((item) => ({ id: item.id, type: 'session', label: 'UPCOMING LIVE SESSION', title: item.title, description: item.description, startsAt: item.startsAt, timeZone: item.timeZone, speaker: item.speaker, durationMinutes: item.durationMinutes, joinUrl: item.joinUrl, registrationUrl: item.registrationUrl || '', ctaLabel: item.ctaLabel || content.registrationLabel, href: '' })),
@@ -473,7 +477,12 @@ export function createApiServer() {
       if (!requireAdmin(request, response)) return
       if (method === 'GET' && url.pathname === '/api/admin/content') {
         const store = await readStore()
-        send(response, 200, { ...defaultContent, ...store.settings.content })
+        const rawContent = { ...defaultContent, ...store.settings.content }
+        const content =
+          rawContent.hero?.image === '/mubsa-market-learning-hero.png'
+            ? { ...rawContent, hero: { ...rawContent.hero, image: '/client-founder.jpg' } }
+            : rawContent
+        send(response, 200, content)
         return
       }
       if (method === 'PUT' && url.pathname === '/api/admin/content') {

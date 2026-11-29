@@ -16,7 +16,7 @@ export const defaultContent = {
     kicker: 'MARKET INTELLIGENCE · STRATEGIC ANALYSIS · RISK DISCIPLINE',
     title: "Don't just follow the market.\nLearn to read it.",
     text: 'At Mubsa Fin Institute, we provide structured market education, practical chart analysis, and focused learning in trading strategies, risk management and learn to approach every trade with a clear strategy and disciplined mind set.',
-    image: '/mubsa-market-learning-hero.png',
+    image: '/client-founder.jpg',
     workshopImage: '/mubsa-workshop-learning.png',
     primaryCtaText: 'Join MARKET DNA',
     primaryCtaLink: '/webinar',

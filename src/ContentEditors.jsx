@@ -183,9 +183,9 @@ export default function ContentEditors({ section, content, field }) {
         <TextField label="Hero Main Headline" multiline rows={3} required maxLength={300} value={hero.title} onChange={val => field('hero', { ...hero, title: val })} helpText="Use newlines to split the headline into multiple lines." />
         <TextField label="Hero Description Paragraph" multiline rows={4} maxLength={2000} value={hero.text} onChange={val => field('hero', { ...hero, text: val })} />
         <ImageField
-          label="Hero Main Banner Image"
-          helpText="The primary market learning illustration / dashboard preview image on the homepage."
-          value={hero.image}
+          label="Homepage Hero Founder Portrait"
+          helpText="Primary portrait of Mubarak Ahmad displayed in the homepage hero section (defaults to /client-founder.jpg)."
+          value={hero.image === '/mubsa-market-learning-hero.png' ? '/client-founder.jpg' : hero.image}
           onChange={val => field('hero', { ...hero, image: val })}
         />
         <ImageField
