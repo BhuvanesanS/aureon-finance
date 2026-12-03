@@ -1,14 +1,17 @@
 import { createServer } from 'node:http'
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { defaultContent, validateContent } from './content.js'
 
-const storePath = join(process.env.DATA_DIR || join(resolve('.'), 'server', 'data'), 'records.json')
 const staticDirectory = resolve('dist')
 let runtimeEnv = process.env
 const cookieName = 'mfi_admin_session'
 const sessionTtlSeconds = 8 * 60 * 60
+const MEDIA_CHUNK_SIZE = 500_000
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+const initializedMediaDbs = new WeakSet()
+
 const registrationCities = new Set([
   'Chennai', 'Coimbatore', 'Madurai', 'Bengaluru', 'Hyderabad', 'Mumbai', 'Delhi', 'Dubai', 'UAE', 'Other',
   'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
@@ -22,15 +25,44 @@ const registrationProfessions = new Set(['Student', 'Business owner', 'Salaried 
 const requestCounts = new Map()
 let writeQueue = Promise.resolve()
 
+const getDataDir = () => runtimeEnv.DATA_DIR || process.env.DATA_DIR || join(resolve('.'), 'server', 'data')
+const getStorePath = () => join(getDataDir(), 'records.json')
+const getMediaDir = () => join(getDataDir(), 'media')
+
 const emptyStore = () => ({ settings: { telegramUrl: '', whatsappUrl: '' }, webinars: [], spotlights: [], registrations: [], bookings: [] })
 
-function send(response, status, body, extraHeaders = {}) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extraHeaders })
+const securityHeaders = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+}
+
+function corsHeaders(request, isPreflight = false) {
+  const origin = request?.headers?.origin || ''
+  const allowedOrigin = runtimeEnv.CORS_ORIGIN || 'http://localhost:5173'
+  if (!origin || origin !== allowedOrigin) return {}
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Vary': 'Origin',
+    ...(isPreflight ? { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' } : {}),
+  }
+}
+
+function send(response, status, body, extraHeaders = {}, request = null) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...securityHeaders,
+    ...corsHeaders(request),
+    ...extraHeaders,
+  })
   response.end(JSON.stringify(body))
 }
 
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
+  '.gif': 'image/gif',
   '.html': 'text/html; charset=utf-8',
   '.ico': 'image/x-icon',
   '.js': 'text/javascript; charset=utf-8',
@@ -44,6 +76,15 @@ const contentTypes = {
   '.woff2': 'font/woff2',
 }
 
+const mediaMimeByExt = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+}
+
 async function serveFrontend(request, response, pathname) {
   let requestedPath
   try { requestedPath = decodeURIComponent(pathname) } catch { requestedPath = '/' }
@@ -54,8 +95,9 @@ async function serveFrontend(request, response, pathname) {
   try {
     body = await readFile(filePath)
   } catch {
-    const publicCandidate = resolve('public', `.${requestedPath}`)
-    const safePublic = publicCandidate === resolve('public') || publicCandidate.startsWith(`${resolve('public')}${sep}`)
+    const publicDir = resolve('public')
+    const publicCandidate = resolve(publicDir, `.${requestedPath}`)
+    const safePublic = publicCandidate === publicDir || publicCandidate.startsWith(`${publicDir}${sep}`)
     if (safePublic) {
       try {
         body = await readFile(publicCandidate)
@@ -65,13 +107,13 @@ async function serveFrontend(request, response, pathname) {
 
     if (!body) {
       if (extname(requestedPath)) {
-        response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+        response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders })
         response.end('Not found.')
         return
       }
       filePath = resolve(staticDirectory, 'index.html')
       try { body = await readFile(filePath) } catch {
-        response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+        response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders })
         response.end('The frontend build is not available.')
         return
       }
@@ -79,8 +121,38 @@ async function serveFrontend(request, response, pathname) {
   }
   const extension = extname(filePath).toLowerCase()
   const cacheControl = filePath.includes(`${sep}assets${sep}`) || filePath.includes(`${sep}uploads${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'
-  response.writeHead(200, { 'Content-Type': contentTypes[extension] || 'application/octet-stream', 'Cache-Control': cacheControl })
+  response.writeHead(200, {
+    'Content-Type': contentTypes[extension] || 'application/octet-stream',
+    'Cache-Control': cacheControl,
+    ...securityHeaders,
+  })
   response.end(request.method === 'HEAD' ? undefined : body)
+}
+
+async function ensureMediaTables() {
+  if (!runtimeEnv.DB || initializedMediaDbs.has(runtimeEnv.DB)) return
+  await runtimeEnv.DB.batch([
+    runtimeEnv.DB.prepare('CREATE TABLE IF NOT EXISTS media_assets (id TEXT PRIMARY KEY, filename TEXT NOT NULL UNIQUE, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, uploaded_at TEXT NOT NULL)'),
+    runtimeEnv.DB.prepare('CREATE TABLE IF NOT EXISTS media_chunks (media_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (media_id, chunk_index))'),
+  ])
+  initializedMediaDbs.add(runtimeEnv.DB)
+}
+
+async function readLocalStore() {
+  try {
+    return { ...emptyStore(), ...JSON.parse(await readFile(getStorePath(), 'utf8')) }
+  } catch (error) {
+    if (error.code === 'ENOENT') return emptyStore()
+    throw error
+  }
+}
+
+async function writeLocalStore(store) {
+  const storePath = getStorePath()
+  await mkdir(dirname(storePath), { recursive: true })
+  const temporaryPath = `${storePath}.${randomUUID()}.tmp`
+  await writeFile(temporaryPath, JSON.stringify(store, null, 2), 'utf8')
+  await rename(temporaryPath, storePath)
 }
 
 async function readStore() {
@@ -95,52 +167,204 @@ async function readStore() {
       ...Object.fromEntries(['webinars', 'spotlights', 'registrations', 'bookings'].map((key, index) => [key, (collections[index].results || []).map((row) => JSON.parse(row.data))])),
     }
   }
-  try {
-    return { ...emptyStore(), ...JSON.parse(await readFile(storePath, 'utf8')) }
-  } catch (error) {
-    if (error.code === 'ENOENT') return emptyStore()
-    throw error
-  }
+  return readLocalStore()
 }
 
-async function updateStore(update) {
+async function readSettings() {
+  if (runtimeEnv.DB) {
+    const row = await runtimeEnv.DB.prepare('SELECT data FROM app_settings WHERE id = 1').first()
+    return row ? JSON.parse(row.data) : emptyStore().settings
+  }
+  return (await readLocalStore()).settings
+}
+
+async function updateSettings(mutator) {
   writeQueue = writeQueue.catch(() => {}).then(async () => {
     if (runtimeEnv.DB) {
-      const before = await readStore()
-      const store = structuredClone(before)
-      const result = await update(store)
-      const statements = []
-      if (JSON.stringify(before.settings) !== JSON.stringify(store.settings)) {
-        statements.push(runtimeEnv.DB.prepare('INSERT INTO app_settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').bind(JSON.stringify(store.settings)))
+      const current = await readSettings()
+      const next = structuredClone(current)
+      const result = await mutator(next)
+      if (JSON.stringify(current) !== JSON.stringify(next)) {
+        await runtimeEnv.DB.prepare('INSERT INTO app_settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').bind(JSON.stringify(next)).run()
       }
-      for (const table of ['webinars', 'spotlights', 'registrations', 'bookings']) {
-        const previous = new Map((before[table] || []).map((item) => [item.id, item]))
-        const current = new Map((store[table] || []).map((item) => [item.id, item]))
-        for (const [id, item] of current) {
-          if (JSON.stringify(previous.get(id)) !== JSON.stringify(item)) {
-            statements.push(runtimeEnv.DB.prepare(`INSERT INTO ${table} (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`).bind(id, JSON.stringify(item)))
-          }
-        }
-        for (const id of previous.keys()) {
-          if (!current.has(id)) statements.push(runtimeEnv.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id))
-        }
-      }
-      if (statements.length) await runtimeEnv.DB.batch(statements)
       return result
     }
-    const store = await readStore()
-    const result = await update(store)
-    await mkdir(dirname(storePath), { recursive: true })
-    const temporaryPath = `${storePath}.${randomUUID()}.tmp`
-    await writeFile(temporaryPath, JSON.stringify(store, null, 2), 'utf8')
-    await rename(temporaryPath, storePath)
+    const store = await readLocalStore()
+    const result = await mutator(store.settings)
+    await writeLocalStore(store)
     return result
   })
   return writeQueue
 }
 
+async function readTableItem(table, id) {
+  if (runtimeEnv.DB) {
+    const row = await runtimeEnv.DB.prepare(`SELECT data FROM ${table} WHERE id = ?`).bind(id).first()
+    return row ? JSON.parse(row.data) : null
+  }
+  const store = await readLocalStore()
+  return (store[table] || []).find((item) => item.id === id) || null
+}
+
+async function upsertTableItem(table, item) {
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
+    if (runtimeEnv.DB) {
+      await runtimeEnv.DB.prepare(`INSERT INTO ${table} (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`).bind(item.id, JSON.stringify(item)).run()
+      return item
+    }
+    const store = await readLocalStore()
+    store[table] ||= []
+    const index = store[table].findIndex((entry) => entry.id === item.id)
+    if (index === -1) store[table].unshift(item)
+    else store[table][index] = item
+    await writeLocalStore(store)
+    return item
+  })
+  return writeQueue
+}
+
+async function deleteTableItem(table, id) {
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
+    if (runtimeEnv.DB) {
+      const existing = await runtimeEnv.DB.prepare(`SELECT id FROM ${table} WHERE id = ?`).bind(id).first()
+      if (!existing) return false
+      await runtimeEnv.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run()
+      return true
+    }
+    const store = await readLocalStore()
+    store[table] ||= []
+    const index = store[table].findIndex((entry) => entry.id === id)
+    if (index === -1) return false
+    store[table].splice(index, 1)
+    await writeLocalStore(store)
+    return true
+  })
+  return writeQueue
+}
+
+async function listMediaAssets() {
+  if (runtimeEnv.DB) {
+    await ensureMediaTables()
+    const rows = await runtimeEnv.DB.prepare('SELECT id, filename, name, content_type, size, uploaded_at FROM media_assets ORDER BY uploaded_at DESC LIMIT 100').all()
+    return (rows.results || []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      url: `/api/media/${row.filename}`,
+      size: row.size,
+      uploadedAt: row.uploaded_at,
+    }))
+  }
+  const settings = await readSettings()
+  return Array.isArray(settings.mediaLibrary) ? settings.mediaLibrary : []
+}
+
+async function saveMediaAsset({ id, filename, name, contentType, buffer, uploadedAt }) {
+  const mediaItem = {
+    id,
+    name,
+    url: `/api/media/${filename}`,
+    size: buffer.length,
+    uploadedAt,
+  }
+  if (runtimeEnv.DB) {
+    await ensureMediaTables()
+    const encoded = buffer.toString('base64')
+    const statements = [
+      runtimeEnv.DB.prepare('INSERT INTO media_assets (id, filename, name, content_type, size, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, filename, name, contentType, buffer.length, uploadedAt),
+    ]
+    for (let offset = 0, index = 0; offset < encoded.length; offset += MEDIA_CHUNK_SIZE, index += 1) {
+      statements.push(
+        runtimeEnv.DB.prepare('INSERT INTO media_chunks (media_id, chunk_index, data) VALUES (?, ?, ?)').bind(id, index, encoded.slice(offset, offset + MEDIA_CHUNK_SIZE))
+      )
+    }
+    await runtimeEnv.DB.batch(statements)
+    return mediaItem
+  }
+  const mediaDir = getMediaDir()
+  await mkdir(mediaDir, { recursive: true })
+  await writeFile(join(mediaDir, filename), buffer)
+  await updateSettings((settings) => {
+    settings.mediaLibrary ||= []
+    settings.mediaLibrary.unshift({ ...mediaItem, filename })
+    if (settings.mediaLibrary.length > 100) settings.mediaLibrary = settings.mediaLibrary.slice(0, 100)
+  })
+  return mediaItem
+}
+
+async function readMediaAsset(filename) {
+  if (!filename || filename.includes('..') || !/^[a-zA-Z0-9._-]+$/.test(filename)) return null
+  if (runtimeEnv.DB) {
+    await ensureMediaTables()
+    const asset = await runtimeEnv.DB.prepare('SELECT id, content_type FROM media_assets WHERE filename = ?').bind(filename).first()
+    if (!asset) return null
+    const chunks = await runtimeEnv.DB.prepare('SELECT data FROM media_chunks WHERE media_id = ? ORDER BY chunk_index ASC').bind(asset.id).all()
+    const joined = (chunks.results || []).map((row) => row.data).join('')
+    if (!joined) return null
+    return { contentType: asset.content_type, buffer: Buffer.from(joined, 'base64') }
+  }
+  const mediaDir = resolve(getMediaDir())
+  const filePath = resolve(mediaDir, filename)
+  if (!filePath.startsWith(`${mediaDir}${sep}`)) return null
+  try {
+    const buffer = await readFile(filePath)
+    const ext = extname(filename).slice(1).toLowerCase()
+    return { contentType: mediaMimeByExt[ext] || contentTypes[`.${ext}`] || 'application/octet-stream', buffer }
+  } catch {
+    return null
+  }
+}
+
+async function deleteMediaAsset(id) {
+  if (runtimeEnv.DB) {
+    await ensureMediaTables()
+    await runtimeEnv.DB.batch([
+      runtimeEnv.DB.prepare('DELETE FROM media_chunks WHERE media_id = ?').bind(id),
+      runtimeEnv.DB.prepare('DELETE FROM media_assets WHERE id = ?').bind(id),
+    ])
+    return
+  }
+  let removedFilename = ''
+  await updateSettings((settings) => {
+    settings.mediaLibrary ||= []
+    const found = settings.mediaLibrary.find((item) => item.id === id)
+    if (found) {
+      removedFilename = found.filename || (found.url?.startsWith('/api/media/') ? found.url.slice('/api/media/'.length) : '')
+    }
+    settings.mediaLibrary = settings.mediaLibrary.filter((item) => item.id !== id)
+  })
+  if (removedFilename && !removedFilename.includes('..') && /^[a-zA-Z0-9._-]+$/.test(removedFilename)) {
+    await unlink(join(getMediaDir(), removedFilename)).catch(() => {})
+  }
+}
+
+function validateImagePayload(ext, buffer) {
+  if (!buffer || buffer.length === 0) return 'Invalid image data.'
+  if (buffer.length > MAX_UPLOAD_BYTES) return 'Image must be smaller than 5 MB.'
+  if (ext === 'png') {
+    const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    if (buffer.length < 8 || !sig.every((b, i) => buffer[i] === b)) return 'File content is not a valid PNG image.'
+  } else if (ext === 'jpg') {
+    if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) return 'File content is not a valid JPEG image.'
+  } else if (ext === 'gif') {
+    const header = buffer.subarray(0, 6).toString('ascii')
+    if (header !== 'GIF87a' && header !== 'GIF89a') return 'File content is not a valid GIF image.'
+  } else if (ext === 'webp') {
+    if (buffer.length < 12 || buffer.subarray(0, 4).toString('ascii') !== 'RIFF' || buffer.subarray(8, 12).toString('ascii') !== 'WEBP') return 'File content is not a valid WEBP image.'
+  } else if (ext === 'ico') {
+    if (buffer.length < 4 || buffer[0] !== 0x00 || buffer[1] !== 0x00 || (buffer[2] !== 0x01 && buffer[2] !== 0x02) || buffer[3] !== 0x00) return 'File content is not a valid ICO icon.'
+  } else if (ext === 'svg') {
+    const source = buffer.toString('utf8').trim()
+    if (!/^(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/i.test(source)) return 'File content is not a valid SVG image.'
+    if (/<script[\s>]|on[a-z]+\s*=|javascript:|<foreignObject[\s>]/i.test(source)) return 'SVG images cannot contain scripts or event handlers.'
+  } else {
+    return 'Only PNG, JPG, WEBP, SVG, GIF, and ICO images are allowed.'
+  }
+  return ''
+}
+
 const normalise = (value, max = 500) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : ''
 const emailIsValid = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+const phoneIsValid = (value, minDigits = 7) => /^\+?[\d\s().-]{7,30}$/.test(value) && value.replace(/\D/g, '').length >= minDigits
 const isFutureDate = (value) => Number.isFinite(Date.parse(value)) && Date.parse(value) > Date.now()
 const isTimeZone = (value) => {
   try { new Intl.DateTimeFormat('en-US', { timeZone: value }).format(); return true }
@@ -158,7 +382,14 @@ function validHttpsUrl(value, allowedHosts = []) {
   }
 }
 
-async function readJson(request, maxBytes = 15_000_000) {
+function safeCompare(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false
+  const digestA = createHash('sha256').update(a).digest()
+  const digestB = createHash('sha256').update(b).digest()
+  return timingSafeEqual(digestA, digestB)
+}
+
+async function readJson(request, maxBytes = 100_000) {
   let body = ''
   for await (const chunk of request) {
     body += chunk
@@ -171,11 +402,27 @@ async function readJson(request, maxBytes = 15_000_000) {
   }
 }
 
+function getClientIp(request) {
+  const cfIp = request.headers['cf-connecting-ip']
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim()
+  const forwarded = request.headers['x-forwarded-for']
+  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim()
+  const realIp = request.headers['x-real-ip']
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim()
+  return request.socket?.remoteAddress || 'unknown'
+}
+
 function rateLimited(request, limit, keySuffix = '') {
-  const key = `${request.socket.remoteAddress || 'unknown'}:${keySuffix}`
   const now = Date.now()
+  const windowMs = 15 * 60 * 1000
+  if (requestCounts.size > 500) {
+    for (const [k, v] of requestCounts) {
+      if (now - v.started > windowMs) requestCounts.delete(k)
+    }
+  }
+  const key = `${getClientIp(request)}:${keySuffix}`
   const record = requestCounts.get(key) || { started: now, count: 0 }
-  if (now - record.started > 15 * 60 * 1000) {
+  if (now - record.started > windowMs) {
     requestCounts.set(key, { started: now, count: 1 })
     return false
   }
@@ -216,7 +463,7 @@ function adminCookie(value, maxAge = sessionTtlSeconds) {
 
 function requireAdmin(request, response) {
   if (hasAdminSession(request)) return true
-  send(response, 401, { message: 'Please sign in to manage webinars.' })
+  send(response, 401, { message: 'Please sign in to manage webinars.' }, {}, request)
   return false
 }
 
@@ -231,19 +478,21 @@ async function zoomRequest(path, options = {}) {
   const tokenResponse = await fetch(`https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(ZOOM_ACCOUNT_ID)}`, {
     method: 'POST',
     headers: { Authorization: `Basic ${credentials}` },
+    signal: AbortSignal.timeout(10_000),
   })
   if (!tokenResponse.ok) throw new Error('Zoom authentication failed. Check the Server-to-Server OAuth app credentials and scopes.')
   const { access_token: accessToken } = await tokenResponse.json()
   const response = await fetch(`https://api.zoom.us/v2${path}`, {
     ...options,
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', ...options.headers },
+    signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) throw new Error('Zoom could not complete the meeting request. Check account permissions, meeting fields, and rate limits.')
   return response.status === 204 ? null : response.json()
 }
 
 function escapeHtml(value) {
-  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
+  return String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
 
 async function sendEmail(registration, webinar) {
@@ -251,6 +500,9 @@ async function sendEmail(registration, webinar) {
   if (!RESEND_API_KEY || !MAIL_FROM) return 'not_configured'
   const title = escapeHtml(webinar.title)
   const date = escapeHtml(new Date(webinar.startsAt).toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short', timeZone: webinar.timeZone || 'Asia/Kolkata' }))
+  const joinParagraph = webinar.joinUrl
+    ? `<p><a href="${escapeHtml(webinar.joinUrl)}">Join the webinar on Zoom</a></p>`
+    : '<p>Joining details will be shared with you before the session.</p>'
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
@@ -258,8 +510,9 @@ async function sendEmail(registration, webinar) {
       from: MAIL_FROM,
       to: [registration.email],
       subject: `Your webinar details: ${webinar.title}`,
-      html: `<p>Hello ${escapeHtml(registration.name)},</p><p>Your registration is confirmed for <strong>${title}</strong> on ${date}.</p><p><a href="${escapeHtml(webinar.joinUrl)}">Join the webinar on Zoom</a></p><p>We will send a reminder before the session.</p>`,
+      html: `<p>Hello ${escapeHtml(registration.name)},</p><p>Your registration is confirmed for <strong>${title}</strong> on ${date}.</p>${joinParagraph}<p>We will send a reminder before the session.</p>`,
     }),
+    signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) {
     console.error('Resend notification failed:', response.status)
@@ -273,6 +526,7 @@ async function sendWhatsApp(registration, webinar) {
   if (!WHATSAPP_ACCESS_TOKEN || !WHATSAPP_PHONE_NUMBER_ID || !WHATSAPP_TEMPLATE_NAME || !WHATSAPP_GRAPH_API_VERSION) return 'not_configured'
   const to = registration.phone.replace(/\D/g, '')
   const date = new Date(webinar.startsAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: webinar.timeZone || 'Asia/Kolkata' })
+  const joinText = webinar.joinUrl || webinar.registrationUrl || 'Joining details will be shared before the session.'
   const response = await fetch(`https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${WHATSAPP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
@@ -288,10 +542,11 @@ async function sendWhatsApp(registration, webinar) {
           { type: 'text', text: registration.name },
           { type: 'text', text: webinar.title },
           { type: 'text', text: date },
-          { type: 'text', text: webinar.joinUrl },
+          { type: 'text', text: joinText },
         ] }],
       },
     }),
+    signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) {
     console.error('WhatsApp template delivery failed:', response.status)
@@ -306,317 +561,360 @@ function publicWebinar(webinar) {
   return { id, title, description, startsAt, durationMinutes, timeZone, speaker, joinUrl, registrationUrl, ctaLabel }
 }
 
+function normalizeHeroImage(content) {
+  if (content.hero?.image === '/mubsa-market-learning-hero.png') {
+    return { ...content, hero: { ...content.hero, image: '/client-founder.jpg' } }
+  }
+  return content
+}
+
+function mergeContentSections(previousContent, incoming) {
+  const merged = { ...defaultContent, ...previousContent, ...incoming }
+  for (const key of ['brand', 'hero', 'about', 'contact', 'community', 'footer']) {
+    if (incoming && typeof incoming[key] === 'object' && incoming[key] !== null && !Array.isArray(incoming[key])) {
+      merged[key] = { ...defaultContent[key], ...(previousContent?.[key] || {}), ...incoming[key] }
+    }
+  }
+  return merged
+}
+
 export function createApiServer() {
   return createServer(async (request, response) => {
-  if (request.method === 'OPTIONS') {
-    const origin = request.headers.origin || ''
-    const allowedOrigin = runtimeEnv.CORS_ORIGIN || 'http://localhost:5173'
-    response.writeHead(origin === allowedOrigin ? 204 : 403, {
-      ...(origin === allowedOrigin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Credentials': 'true', 'Vary': 'Origin' } : {}),
-    })
-    response.end()
-    return
-  }
+    const reply = (status, body, extraHeaders = {}) => send(response, status, body, extraHeaders, request)
 
-  const url = new URL(request.url, `http://${request.headers.host}`)
-  const method = request.method
-  try {
-    if (method === 'GET' && url.pathname === '/api/health') {
-      send(response, 200, { ok: true, service: 'mubsa-webinar-api' })
+    if (request.method === 'OPTIONS') {
+      const headers = corsHeaders(request, true)
+      response.writeHead(Object.keys(headers).length ? 204 : 403, { ...securityHeaders, ...headers })
+      response.end()
       return
     }
 
-    if (method === 'GET' && url.pathname === '/api/site-content') {
-      const store = await readStore()
-      const webinars = store.webinars.filter((item) => item.status === 'published' && Date.parse(item.startsAt) > Date.now()).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
-      const spotlights = (store.spotlights || []).filter((item) => item.status === 'published' && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()))
-      const rawContent = { ...defaultContent, ...store.settings.content }
-      const content =
-        rawContent.hero?.image === '/mubsa-market-learning-hero.png'
-          ? { ...rawContent, hero: { ...rawContent.hero, image: '/client-founder.jpg' } }
-          : rawContent
-      const evergreenSlides = content.courses.map(course => ({ id: `course-${course.slug}`, type:'promotion', label:'COURSE SPOTLIGHT', title:course.name, description:course.description, ctaLabel:'Explore course', href:`/courses/${course.slug}` }))
-      const slides = [
-        ...webinars.map((item) => ({ id: item.id, type: 'session', label: 'UPCOMING LIVE SESSION', title: item.title, description: item.description, startsAt: item.startsAt, timeZone: item.timeZone, speaker: item.speaker, durationMinutes: item.durationMinutes, joinUrl: item.joinUrl, registrationUrl: item.registrationUrl || '', ctaLabel: item.ctaLabel || content.registrationLabel, href: '' })),
-        ...spotlights.map(({ id, type, title, description, ctaLabel, href }) => ({ id, type, label: type === 'collaboration' ? 'COLLABORATION' : 'FEATURED ANNOUNCEMENT', title, description, ctaLabel, href })),
-        ...evergreenSlides,
-      ].slice(0, 8)
-      const webinar = webinars[0] || null
-      send(response, 200, { webinar: publicWebinar(webinar), slides, telegramUrl: store.settings.telegramUrl, whatsappUrl: store.settings.whatsappUrl, content, webinars: webinars.map(publicWebinar) })
-      return
-    }
+    try {
+      const host = request.headers.host || 'localhost'
+      const url = new URL(request.url || '/', `http://${host}`)
+      const method = request.method
 
-    if (method === 'POST' && url.pathname === '/api/webinar-registrations') {
-      if (rateLimited(request, 12, 'webinar-registration')) {
-        send(response, 429, { message: 'Too many registration requests. Please try again later.' })
+      if (method === 'GET' && url.pathname === '/api/health') {
+        reply(200, { ok: true, service: 'mubsa-webinar-api' })
         return
       }
-      const payload = await readJson(request)
-      const registration = {
-        id: randomUUID(),
-        reference: `MFI-W-${new Date().getFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`,
-        webinarId: normalise(payload.webinarId, 100),
-        name: normalise(payload.name, 120),
-        email: normalise(payload.email, 254).toLowerCase(),
-        phone: normalise(payload.phone, 30),
-        city: normalise(payload.state || payload.city, 100),
-        profession: normalise(payload.profession, 100),
-        consent: payload.consent === true,
-        createdAt: new Date().toISOString(),
-      }
-      const errors = {}
-      if (registration.name.length < 2) errors.name = 'Enter your full name.'
-      if (!emailIsValid(registration.email)) errors.email = 'Enter a valid email address.'
-      if (registration.phone.replace(/\D/g, '').length < 10) errors.phone = 'Enter a valid mobile or WhatsApp number with country code.'
-      if (!registrationCities.has(registration.city)) errors.city = 'Choose a city from the list.'
-      if (!registrationProfessions.has(registration.profession)) errors.profession = 'Choose a profession from the list.'
-      if (!registration.consent) errors.consent = 'Consent is required to send webinar details.'
-      const store = await readStore()
-      const webinar = store.webinars.find((item) => item.id === registration.webinarId && item.status === 'published' && Date.parse(item.startsAt) > Date.now())
-      if (!webinar) errors.webinarId = 'There is no upcoming webinar available for registration.'
-      if (Object.keys(errors).length) {
-        send(response, 422, { message: 'Please correct the highlighted information.', errors })
-        return
-      }
-      registration.delivery = { email: 'pending', whatsapp: 'pending' }
-      await updateStore((current) => { current.registrations.unshift(registration) })
-      const [email, whatsapp] = await Promise.all([
-        sendEmail(registration, webinar).catch((error) => { console.error('Email provider request failed:', error.message); return 'failed' }),
-        sendWhatsApp(registration, webinar).catch((error) => { console.error('WhatsApp provider request failed:', error.message); return 'failed' }),
-      ])
-      await updateStore((current) => {
-        const saved = current.registrations.find((item) => item.id === registration.id)
-        if (saved) saved.delivery = { email, whatsapp }
-      })
-      send(response, 201, {
-        reference: registration.reference,
-        delivery: { email, whatsapp },
-        message: email === 'accepted' && whatsapp === 'accepted'
-          ? 'You are registered. Webinar details have been accepted by the email and WhatsApp providers.'
-          : 'Your registration is saved. Please keep your reference and contact the team if you need joining details.',
-      })
-      return
-    }
 
-    if (method === 'POST' && url.pathname === '/api/booking-requests') {
-      if (rateLimited(request, 12, 'booking')) {
-        send(response, 429, { message: 'Too many requests. Please try again later.' })
-        return
-      }
-      const payload = await readJson(request)
-      const booking = {
-        id: randomUUID(),
-        reference: `MFI-${new Date().getFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`,
-        fullName: normalise(payload.fullName, 120),
-        email: normalise(payload.email, 254).toLowerCase(),
-        phone: normalise(payload.phone, 30),
-        city: normalise(payload.state || payload.city, 100),
-        profession: normalise(payload.profession, 100),
-        kind: payload.kind === 'webinar-interest' ? 'webinar-interest' : 'course-enquiry',
-        course: normalise(payload.course, 100),
-        preferredDate: normalise(payload.preferredDate, 30),
-        preferredTime: normalise(payload.preferredTime, 30),
-        message: normalise(payload.message, 2000),
-        consent: payload.consent === true,
-        status: 'requested',
-        createdAt: new Date().toISOString(),
-      }
-      const errors = {}
-      if (booking.kind === 'webinar-interest') {
-        if (!registrationCities.has(booking.city)) errors.city = 'Choose a city from the list.'
-        if (!registrationProfessions.has(booking.profession)) errors.profession = 'Choose a profession from the list.'
-      }
-      if (booking.fullName.length < 2) errors.fullName = 'Enter your full name.'
-      if (!emailIsValid(booking.email)) errors.email = 'Enter a valid email address.'
-      if (booking.phone.replace(/\D/g, '').length < 7) errors.phone = 'Enter a valid phone number.'
-      const bookingStore = await readStore()
-      const allowedCourses = new Set([
-        ...(bookingStore.settings.content?.courses || defaultContent.courses).map(course => course.name),
-        'Basic Course', 'Intermediate Course', 'Advanced Course', 'Other', 'Not Sure – Need Course Guidance'
-      ])
-      if (!allowedCourses.has(booking.course)) errors.course = 'Choose one of the available courses.'
-      if (!booking.consent) errors.consent = 'Consent is required before submitting a request.'
-      if (Object.keys(errors).length) {
-        send(response, 422, { message: 'Please correct the highlighted information.', errors })
-        return
-      }
-      await updateStore((store) => { store.bookings.unshift(booking) })
-      send(response, 201, { reference: booking.reference, message: 'Your request has been received. Mubsa Fin Institute will contact you using the details provided.' })
-      return
-    }
-
-    if (method === 'POST' && url.pathname === '/api/admin/login') {
-      if (rateLimited(request, 8, 'admin-login')) {
-        send(response, 429, { message: 'Too many sign-in attempts. Please wait and try again.' })
-        return
-      }
-      if (!runtimeEnv.ADMIN_EMAIL || !runtimeEnv.ADMIN_PASSWORD || !runtimeEnv.ADMIN_SESSION_SECRET) {
-        send(response, 503, { message: 'Admin sign-in is not configured. Set ADMIN_EMAIL, ADMIN_PASSWORD, and ADMIN_SESSION_SECRET on the API server.' })
-        return
-      }
-      const { email, password } = await readJson(request)
-      if (normalise(email, 254).toLowerCase() !== runtimeEnv.ADMIN_EMAIL.toLowerCase() || password !== runtimeEnv.ADMIN_PASSWORD) {
-        send(response, 401, { message: 'Email or password is incorrect.' })
-        return
-      }
-      send(response, 200, { authenticated: true }, { 'Set-Cookie': adminCookie(makeSession()) })
-      return
-    }
-
-    if (method === 'GET' && url.pathname === '/api/admin/session') {
-      send(response, hasAdminSession(request) ? 200 : 401, { authenticated: hasAdminSession(request) })
-      return
-    }
-
-    if (method === 'POST' && url.pathname === '/api/admin/logout') {
-      send(response, 200, { authenticated: false }, { 'Set-Cookie': adminCookie('', 0) })
-      return
-    }
-
-    if (url.pathname.startsWith('/api/admin/')) {
-      if (!requireAdmin(request, response)) return
-      if (method === 'GET' && url.pathname === '/api/admin/content') {
-        const store = await readStore()
-        const rawContent = { ...defaultContent, ...store.settings.content }
-        const content =
-          rawContent.hero?.image === '/mubsa-market-learning-hero.png'
-            ? { ...rawContent, hero: { ...rawContent.hero, image: '/client-founder.jpg' } }
-            : rawContent
-        send(response, 200, content)
-        return
-      }
-      if (method === 'PUT' && url.pathname === '/api/admin/content') {
-        let content
-        try { const previous = await readStore(); content = validateContent({ ...defaultContent, ...previous.settings.content, ...await readJson(request) }) }
-        catch (error) { send(response, 422, { message: error.message }); return }
-        await updateStore((store) => { store.settings.content = content })
-        send(response, 200, content)
-        return
-      }
-      if (method === 'POST' && url.pathname === '/api/admin/upload') {
-        const payload = await readJson(request, 15_000_000)
-        const { filename, data } = payload || {}
-        if (!data || typeof data !== 'string') {
-          send(response, 422, { message: 'Provide image data.' })
+      if ((method === 'GET' || method === 'HEAD') && url.pathname.startsWith('/api/media/')) {
+        const rawName = decodeURIComponent(url.pathname.slice('/api/media/'.length))
+        const asset = await readMediaAsset(rawName)
+        if (!asset) {
+          response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders })
+          response.end('Media not found.')
           return
         }
-        const match = data.match(/^data:image\/(png|jpe?g|webp|svg\+xml|gif);base64,(.+)$/i)
-        let ext = 'jpg'
-        let buffer
-        if (match) {
-          const rawType = match[1].toLowerCase()
-          ext = rawType === 'svg+xml' ? 'svg' : rawType === 'jpeg' ? 'jpg' : rawType
-          buffer = Buffer.from(match[2], 'base64')
-        } else {
-          const cleanExt = (filename ? extname(filename).slice(1) : 'jpg').toLowerCase()
-          if (!['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'].includes(cleanExt)) {
-            send(response, 422, { message: 'Only PNG, JPG, WEBP, SVG, and GIF images are allowed.' })
-            return
-          }
-          ext = cleanExt === 'jpeg' ? 'jpg' : cleanExt
-          buffer = Buffer.from(data, 'base64')
-        }
-        if (!buffer || buffer.length === 0) {
-          send(response, 422, { message: 'Invalid image data.' })
-          return
-        }
-        if (buffer.length > 10 * 1024 * 1024) {
-          send(response, 422, { message: 'Image must be smaller than 10 MB.' })
-          return
-        }
-        const safeBase = (filename ? filename.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 30) : 'image')
-        const newName = `${Date.now()}-${randomUUID().slice(0, 8)}-${safeBase}.${ext}`
-        const relativeUrl = `/uploads/${newName}`
-
-        const publicUploads = resolve('public', 'uploads')
-        const distUploads = resolve('dist', 'uploads')
-        await mkdir(publicUploads, { recursive: true }).catch(() => {})
-        await mkdir(distUploads, { recursive: true }).catch(() => {})
-        await writeFile(join(publicUploads, newName), buffer)
-        await writeFile(join(distUploads, newName), buffer).catch(() => {})
-
-        const mediaItem = {
-          id: randomUUID(),
-          name: filename || newName,
-          url: relativeUrl,
-          size: buffer.length,
-          uploadedAt: new Date().toISOString()
-        }
-
-        try {
-          await updateStore((store) => {
-            store.settings.mediaLibrary ||= []
-            store.settings.mediaLibrary.unshift(mediaItem)
-            if (store.settings.mediaLibrary.length > 100) {
-              store.settings.mediaLibrary = store.settings.mediaLibrary.slice(0, 100)
-            }
-          })
-        } catch {}
-
-        send(response, 201, { url: relativeUrl, name: newName, item: mediaItem })
-        return
-      }
-      if (method === 'GET' && url.pathname === '/api/admin/media') {
-        const store = await readStore()
-        send(response, 200, { items: store.settings.mediaLibrary || [] })
-        return
-      }
-      if (method === 'DELETE' && /^\/api\/admin\/media\/[\w-]+$/.test(url.pathname)) {
-        const id = url.pathname.split('/').at(-1)
-        await updateStore((store) => {
-          store.settings.mediaLibrary ||= []
-          store.settings.mediaLibrary = store.settings.mediaLibrary.filter(item => item.id !== id)
+        const isSvg = asset.contentType === 'image/svg+xml'
+        response.writeHead(200, {
+          'Content-Type': asset.contentType,
+          'Content-Length': String(asset.buffer.length),
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          ...securityHeaders,
+          ...(isSvg ? { 'Content-Security-Policy': "default-src 'none'; sandbox" } : {}),
         })
-        send(response, 200, { success: true })
+        response.end(method === 'HEAD' ? undefined : asset.buffer)
         return
       }
-      if (method === 'PATCH' && /^\/api\/admin\/bookings\/[\w-]+$/.test(url.pathname)) {
-        const { status } = await readJson(request)
-        if (!['requested', 'contacted', 'closed'].includes(status)) { send(response, 422, { message: 'Choose a valid enquiry status.' }); return }
-        const saved = await updateStore((store) => {
-          const booking = store.bookings.find((item) => item.id === url.pathname.split('/').at(-1))
-          if (booking) booking.status = status
-          return booking
-        })
-        send(response, saved ? 200 : 404, saved || { message: 'Enquiry not found.' })
-        return
-      }
-      if (method === 'GET' && url.pathname === '/api/admin/dashboard') {
+
+      if (method === 'GET' && url.pathname === '/api/site-content') {
         const store = await readStore()
-        send(response, 200, { settings: store.settings, webinars: store.webinars, spotlights: store.spotlights || [], registrations: store.registrations, bookings: store.bookings })
+        const webinars = store.webinars.filter((item) => item.status === 'published' && Date.parse(item.startsAt) > Date.now()).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+        const spotlights = (store.spotlights || []).filter((item) => item.status === 'published' && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()))
+        const rawContent = normalizeHeroImage({ ...defaultContent, ...store.settings.content })
+        const { mediaLibrary: _ignoredMedia, ...content } = rawContent
+        const evergreenSlides = content.courses.map(course => ({ id: `course-${course.slug}`, type: 'promotion', label: 'COURSE SPOTLIGHT', title: course.name, description: course.description, ctaLabel: 'Explore course', href: `/courses/${course.slug}` }))
+        const slides = [
+          ...webinars.map((item) => ({ id: item.id, type: 'session', label: 'UPCOMING LIVE SESSION', title: item.title, description: item.description, startsAt: item.startsAt, timeZone: item.timeZone, speaker: item.speaker, durationMinutes: item.durationMinutes, joinUrl: item.joinUrl, registrationUrl: item.registrationUrl || '', ctaLabel: item.ctaLabel || content.registrationLabel, href: '' })),
+          ...spotlights.map(({ id, type, title, description, ctaLabel, href }) => ({ id, type, label: type === 'collaboration' ? 'COLLABORATION' : 'FEATURED ANNOUNCEMENT', title, description, ctaLabel, href })),
+          ...evergreenSlides,
+        ].slice(0, 8)
+        const webinar = webinars[0] || null
+        reply(200, { webinar: publicWebinar(webinar), slides, telegramUrl: store.settings.telegramUrl, whatsappUrl: store.settings.whatsappUrl, content, webinars: webinars.map(publicWebinar) })
         return
       }
-      if (method === 'POST' && url.pathname === '/api/admin/spotlights') {
+
+      if (method === 'POST' && url.pathname === '/api/webinar-registrations') {
+        if (rateLimited(request, 12, 'webinar-registration')) {
+          reply(429, { message: 'Too many registration requests. Please try again later.' })
+          return
+        }
         const payload = await readJson(request)
-        const item = {
+        const registration = {
           id: randomUUID(),
-          type: payload.type === 'collaboration' ? 'collaboration' : 'promotion',
-          title: normalise(payload.title, 140),
-          description: normalise(payload.description, 500),
-          ctaLabel: normalise(payload.ctaLabel, 48),
-          href: normalise(payload.href, 500),
-          expiresAt: normalise(payload.expiresAt, 60),
-          status: payload.status === 'draft' ? 'draft' : 'published',
+          reference: `MFI-W-${new Date().getFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`,
+          webinarId: normalise(payload.webinarId, 100),
+          name: normalise(payload.name, 120),
+          email: normalise(payload.email, 254).toLowerCase(),
+          phone: normalise(payload.phone, 30),
+          city: normalise(payload.state || payload.city, 100),
+          profession: normalise(payload.profession, 100),
+          consent: payload.consent === true,
           createdAt: new Date().toISOString(),
         }
-        const hrefIsValid = !item.href || item.href.startsWith('/') && !item.href.startsWith('//') || validHttpsUrl(item.href)
-        if (item.title.length < 3 || item.description.length < 10 || !hrefIsValid || (item.expiresAt && Number.isNaN(Date.parse(item.expiresAt)))) {
-          send(response, 422, { message: 'Enter a title, a clear description, a valid internal or HTTPS link, and a valid optional end date.' })
+        const errors = {}
+        if (registration.name.length < 2) errors.name = 'Enter your full name.'
+        if (!emailIsValid(registration.email)) errors.email = 'Enter a valid email address.'
+        if (!phoneIsValid(registration.phone, 10)) errors.phone = 'Enter a valid mobile or WhatsApp number with country code.'
+        if (!registrationCities.has(registration.city)) errors.city = 'Choose a city from the list.'
+        if (!registrationProfessions.has(registration.profession)) errors.profession = 'Choose a profession from the list.'
+        if (!registration.consent) errors.consent = 'Consent is required to send webinar details.'
+        const webinar = registration.webinarId ? await readTableItem('webinars', registration.webinarId) : null
+        const validWebinar = webinar && webinar.status === 'published' && Date.parse(webinar.startsAt) > Date.now()
+        if (!validWebinar) errors.webinarId = 'There is no upcoming webinar available for registration.'
+        if (Object.keys(errors).length) {
+          reply(422, { message: 'Please correct the highlighted information.', errors })
           return
         }
-        await updateStore((store) => { store.spotlights ||= []; store.spotlights.unshift(item) })
-        send(response, 201, { item })
+        registration.delivery = { email: 'pending', whatsapp: 'pending' }
+        await upsertTableItem('registrations', registration)
+        const [email, whatsapp] = await Promise.all([
+          sendEmail(registration, webinar).catch((error) => { console.error('Email provider request failed:', error.message); return 'failed' }),
+          sendWhatsApp(registration, webinar).catch((error) => { console.error('WhatsApp provider request failed:', error.message); return 'failed' }),
+        ])
+        registration.delivery = { email, whatsapp }
+        await upsertTableItem('registrations', registration)
+        reply(201, {
+          reference: registration.reference,
+          delivery: { email, whatsapp },
+          message: email === 'accepted' && whatsapp === 'accepted'
+            ? 'You are registered. Webinar details have been accepted by the email and WhatsApp providers.'
+            : 'Your registration is saved. Please keep your reference and contact the team if you need joining details.',
+        })
         return
       }
-      if (method === 'PATCH' && /^\/api\/admin\/spotlights\/[\w-]+$/.test(url.pathname)) {
-        const id = url.pathname.split('/').at(-1)
+
+      if (method === 'POST' && url.pathname === '/api/booking-requests') {
+        if (rateLimited(request, 12, 'booking')) {
+          reply(429, { message: 'Too many requests. Please try again later.' })
+          return
+        }
         const payload = await readJson(request)
-        const result = await updateStore((store) => {
-          store.spotlights ||= []
-          const item = store.spotlights.find((entry) => entry.id === id)
-          if (!item) return null
+        const booking = {
+          id: randomUUID(),
+          reference: `MFI-${new Date().getFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`,
+          fullName: normalise(payload.fullName, 120),
+          email: normalise(payload.email, 254).toLowerCase(),
+          phone: normalise(payload.phone, 30),
+          city: normalise(payload.state || payload.city, 100),
+          profession: normalise(payload.profession, 100),
+          kind: payload.kind === 'webinar-interest' ? 'webinar-interest' : 'course-enquiry',
+          course: normalise(payload.course, 100),
+          preferredDate: normalise(payload.preferredDate, 30),
+          preferredTime: normalise(payload.preferredTime, 30),
+          message: normalise(payload.message, 2000),
+          consent: payload.consent === true,
+          status: 'requested',
+          createdAt: new Date().toISOString(),
+        }
+        const errors = {}
+        if (booking.kind === 'webinar-interest') {
+          if (!registrationCities.has(booking.city)) errors.city = 'Choose a city from the list.'
+          if (!registrationProfessions.has(booking.profession)) errors.profession = 'Choose a profession from the list.'
+        }
+        if (booking.fullName.length < 2) errors.fullName = 'Enter your full name.'
+        if (!emailIsValid(booking.email)) errors.email = 'Enter a valid email address.'
+        if (!phoneIsValid(booking.phone, 7)) errors.phone = 'Enter a valid phone number.'
+        const settings = await readSettings()
+        const allowedCourses = new Set([
+          ...(settings.content?.courses || defaultContent.courses).map(course => course.name),
+          'Basic Course', 'Intermediate Course', 'Advanced Course', 'Other', 'Not Sure – Need Course Guidance'
+        ])
+        if (!allowedCourses.has(booking.course)) errors.course = 'Choose one of the available courses.'
+        if (!booking.consent) errors.consent = 'Consent is required before submitting a request.'
+        if (Object.keys(errors).length) {
+          reply(422, { message: 'Please correct the highlighted information.', errors })
+          return
+        }
+        await upsertTableItem('bookings', booking)
+        reply(201, { reference: booking.reference, message: 'Your request has been received. Mubsa Fin Institute will contact you using the details provided.' })
+        return
+      }
+
+      if (method === 'POST' && url.pathname === '/api/admin/login') {
+        if (rateLimited(request, 8, 'admin-login')) {
+          reply(429, { message: 'Too many sign-in attempts. Please wait and try again.' })
+          return
+        }
+        if (!runtimeEnv.ADMIN_EMAIL || !runtimeEnv.ADMIN_PASSWORD || !runtimeEnv.ADMIN_SESSION_SECRET) {
+          reply(503, { message: 'Admin sign-in is not configured. Set ADMIN_EMAIL, ADMIN_PASSWORD, and ADMIN_SESSION_SECRET on the API server.' })
+          return
+        }
+        const { email, password } = await readJson(request)
+        const emailMatches = safeCompare(normalise(email, 254).toLowerCase(), runtimeEnv.ADMIN_EMAIL.toLowerCase())
+        const passwordMatches = safeCompare(password, runtimeEnv.ADMIN_PASSWORD)
+        if (!emailMatches || !passwordMatches) {
+          reply(401, { message: 'Email or password is incorrect.' })
+          return
+        }
+        reply(200, { authenticated: true }, { 'Set-Cookie': adminCookie(makeSession()) })
+        return
+      }
+
+      if (method === 'GET' && url.pathname === '/api/admin/session') {
+        const authenticated = hasAdminSession(request)
+        reply(authenticated ? 200 : 401, { authenticated })
+        return
+      }
+
+      if (method === 'POST' && url.pathname === '/api/admin/logout') {
+        reply(200, { authenticated: false }, { 'Set-Cookie': adminCookie('', 0) })
+        return
+      }
+
+      if (url.pathname.startsWith('/api/admin/')) {
+        if (!requireAdmin(request, response)) return
+
+        if (method === 'GET' && url.pathname === '/api/admin/content') {
+          const [settings, mediaLibrary] = await Promise.all([readSettings(), listMediaAssets()])
+          const content = normalizeHeroImage({ ...defaultContent, ...settings.content, mediaLibrary })
+          reply(200, content)
+          return
+        }
+
+        if (method === 'PUT' && url.pathname === '/api/admin/content') {
+          const incoming = await readJson(request, 500_000)
+          let content
+          try {
+            const settings = await readSettings()
+            content = validateContent(mergeContentSections(settings.content, incoming))
+          } catch (error) {
+            reply(422, { message: error.message })
+            return
+          }
+          await updateSettings((settings) => { settings.content = content })
+          const mediaLibrary = await listMediaAssets()
+          reply(200, { ...content, mediaLibrary })
+          return
+        }
+
+        if (method === 'POST' && url.pathname === '/api/admin/upload') {
+          const payload = await readJson(request, 8_000_000)
+          const { filename, data } = payload || {}
+          if (!data || typeof data !== 'string') {
+            reply(422, { message: 'Provide image data.' })
+            return
+          }
+          const match = data.match(/^data:image\/(png|jpe?g|webp|svg\+xml|gif|x-icon|vnd\.microsoft\.icon);base64,(.+)$/i)
+          let ext = 'jpg'
+          let base64Body = ''
+          if (match) {
+            const rawType = match[1].toLowerCase()
+            ext = rawType === 'svg+xml' ? 'svg' : rawType === 'jpeg' ? 'jpg' : (rawType === 'x-icon' || rawType === 'vnd.microsoft.icon') ? 'ico' : rawType
+            base64Body = match[2].replace(/\s+/g, '')
+          } else {
+            const cleanExt = (filename ? extname(filename).slice(1) : 'jpg').toLowerCase()
+            if (!['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif', 'ico'].includes(cleanExt)) {
+              reply(422, { message: 'Only PNG, JPG, WEBP, SVG, GIF, and ICO images are allowed.' })
+              return
+            }
+            ext = cleanExt === 'jpeg' ? 'jpg' : cleanExt
+            base64Body = data.replace(/\s+/g, '')
+          }
+          if (!base64Body || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64Body)) {
+            reply(422, { message: 'Invalid base64 image data.' })
+            return
+          }
+          const buffer = Buffer.from(base64Body, 'base64')
+          const validationError = validateImagePayload(ext, buffer)
+          if (validationError) {
+            reply(422, { message: validationError })
+            return
+          }
+          const id = randomUUID()
+          const safeBase = (filename ? filename.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : 'image') || 'image'
+          const newName = `${Date.now()}-${id.slice(0, 8)}-${safeBase}.${ext}`
+          const mediaItem = await saveMediaAsset({
+            id,
+            filename: newName,
+            name: normalise(filename || newName, 120) || newName,
+            contentType: mediaMimeByExt[ext] || 'application/octet-stream',
+            buffer,
+            uploadedAt: new Date().toISOString(),
+          })
+          reply(201, { url: mediaItem.url, name: newName, item: mediaItem })
+          return
+        }
+
+        if (method === 'GET' && url.pathname === '/api/admin/media') {
+          const items = await listMediaAssets()
+          reply(200, { items })
+          return
+        }
+
+        if (method === 'DELETE' && /^\/api\/admin\/media\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          await deleteMediaAsset(id)
+          reply(200, { success: true })
+          return
+        }
+
+        if (method === 'PATCH' && /^\/api\/admin\/bookings\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          const { status } = await readJson(request)
+          if (!['requested', 'contacted', 'closed'].includes(status)) {
+            reply(422, { message: 'Choose a valid enquiry status.' })
+            return
+          }
+          const booking = await readTableItem('bookings', id)
+          if (!booking) {
+            reply(404, { message: 'Enquiry not found.' })
+            return
+          }
+          booking.status = status
+          await upsertTableItem('bookings', booking)
+          reply(200, booking)
+          return
+        }
+
+        if (method === 'GET' && url.pathname === '/api/admin/dashboard') {
+          const [store, mediaLibrary] = await Promise.all([readStore(), listMediaAssets()])
+          const sortByCreatedDesc = (items) => [...(items || [])].sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
+          reply(200, {
+            settings: { ...store.settings, mediaLibrary },
+            webinars: sortByCreatedDesc(store.webinars),
+            spotlights: sortByCreatedDesc(store.spotlights || []),
+            registrations: sortByCreatedDesc(store.registrations),
+            bookings: sortByCreatedDesc(store.bookings),
+          })
+          return
+        }
+
+        if (method === 'POST' && url.pathname === '/api/admin/spotlights') {
+          const payload = await readJson(request)
+          const item = {
+            id: randomUUID(),
+            type: payload.type === 'collaboration' ? 'collaboration' : 'promotion',
+            title: normalise(payload.title, 140),
+            description: normalise(payload.description, 500),
+            ctaLabel: normalise(payload.ctaLabel, 48),
+            href: normalise(payload.href, 500),
+            expiresAt: normalise(payload.expiresAt, 60),
+            status: payload.status === 'draft' ? 'draft' : 'published',
+            createdAt: new Date().toISOString(),
+          }
+          const hrefIsValid = !item.href || (item.href.startsWith('/') && !item.href.startsWith('//')) || validHttpsUrl(item.href)
+          if (item.title.length < 3 || item.description.length < 10 || !hrefIsValid || (item.expiresAt && Number.isNaN(Date.parse(item.expiresAt)))) {
+            reply(422, { message: 'Enter a title, a clear description, a valid internal or HTTPS link, and a valid optional end date.' })
+            return
+          }
+          await upsertTableItem('spotlights', item)
+          reply(201, { item })
+          return
+        }
+
+        if (method === 'PATCH' && /^\/api\/admin\/spotlights\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          const payload = await readJson(request)
+          const existing = await readTableItem('spotlights', id)
+          if (!existing) {
+            reply(404, { message: 'Announcement not found.' })
+            return
+          }
           const updated = {
-            ...item,
+            ...existing,
             type: payload.type === 'collaboration' ? 'collaboration' : 'promotion',
             title: normalise(payload.title, 140),
             description: normalise(payload.description, 500),
@@ -625,98 +923,109 @@ export function createApiServer() {
             expiresAt: normalise(payload.expiresAt, 60),
             status: payload.status === 'draft' ? 'draft' : 'published',
           }
-          const hrefIsValid = !updated.href || updated.href.startsWith('/') && !updated.href.startsWith('//') || validHttpsUrl(updated.href)
-          if (updated.title.length < 3 || updated.description.length < 10 || !hrefIsValid || (updated.expiresAt && Number.isNaN(Date.parse(updated.expiresAt)))) return { error: true }
-          Object.assign(item, updated)
-          return { item }
-        })
-        if (!result) { send(response, 404, { message: 'Announcement not found.' }); return }
-        if (result.error) { send(response, 422, { message: 'Check the title, description, link, and optional end date.' }); return }
-        send(response, 200, result)
-        return
-      }
-      if (method === 'DELETE' && /^\/api\/admin\/spotlights\/[\w-]+$/.test(url.pathname)) {
-        const id = url.pathname.split('/').at(-1)
-        const deleted = await updateStore((store) => { store.spotlights ||= []; const index = store.spotlights.findIndex((item) => item.id === id); if (index < 0) return false; store.spotlights.splice(index, 1); return true })
-        if (!deleted) { send(response, 404, { message: 'Announcement not found.' }); return }
-        send(response, 200, { deleted: true })
-        return
-      }
-      if (method === 'PATCH' && url.pathname === '/api/admin/settings') {
-        const payload = await readJson(request)
-        const telegramUrl = normalise(payload.telegramUrl, 500)
-        const whatsappUrl = normalise(payload.whatsappUrl, 500)
-        if (telegramUrl && !validHttpsUrl(telegramUrl, ['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'])) {
-          send(response, 422, { message: 'Enter a valid HTTPS Telegram channel link.' })
-          return
-        }
-        if (whatsappUrl && !validHttpsUrl(whatsappUrl, ['wa.me', 'www.wa.me', 'api.whatsapp.com', 'chat.whatsapp.com'])) {
-          send(response, 422, { message: 'Enter a valid HTTPS WhatsApp link.' })
-          return
-        }
-        await updateStore((store) => { store.settings = { ...store.settings, telegramUrl, whatsappUrl } })
-        send(response, 200, { settings: { telegramUrl, whatsappUrl } })
-        return
-      }
-      if (method === 'POST' && url.pathname === '/api/admin/webinars') {
-        const payload = await readJson(request)
-        const webinar = {
-          id: randomUUID(),
-          title: normalise(payload.title, 180),
-          description: normalise(payload.description, 2000),
-          startsAt: normalise(payload.startsAt, 60),
-          timeZone: normalise(payload.timeZone, 80) || 'Asia/Kolkata',
-          durationMinutes: Number(payload.durationMinutes || 60),
-          speaker: normalise(payload.speaker, 120),
-          status: payload.status === 'draft' ? 'draft' : 'published',
-          zoomMeetingId: '',
-          joinUrl: normalise(payload.joinUrl, 500),
-          registrationUrl: normalise(payload.registrationUrl, 500),
-          ctaLabel: normalise(payload.ctaLabel, 60),
-          createdAt: new Date().toISOString(),
-        }
-        const errors = {}
-        if (webinar.title.length < 3) errors.title = 'Enter a webinar title.'
-        if (!isFutureDate(webinar.startsAt)) errors.startsAt = 'Choose a date and time in the future.'
-        if (!isTimeZone(webinar.timeZone)) errors.timeZone = 'Choose a valid time zone.'
-        if (!Number.isInteger(webinar.durationMinutes) || webinar.durationMinutes < 15 || webinar.durationMinutes > 1440) errors.durationMinutes = 'Duration must be between 15 minutes and 24 hours.'
-        if (webinar.joinUrl && !validHttpsUrl(webinar.joinUrl, ['*.zoom.us'])) errors.joinUrl = 'Use a valid HTTPS Zoom meeting URL or create one with Zoom.'
-        if (webinar.registrationUrl && !validHttpsUrl(webinar.registrationUrl)) errors.registrationUrl = 'Enter a valid HTTPS registration link.'
-        if (Object.keys(errors).length) {
-          send(response, 422, { message: 'Please correct the webinar details.', errors })
-          return
-        }
-        if (!webinar.joinUrl && payload.createZoom === true) {
-          try {
-            const created = await zoomRequest('/users/me/meetings', {
-              method: 'POST',
-              body: JSON.stringify({
-                topic: webinar.title,
-                type: 2,
-                start_time: new Date(webinar.startsAt).toISOString(),
-                duration: webinar.durationMinutes,
-                timezone: webinar.timeZone,
-                agenda: webinar.description,
-                settings: { join_before_host: false, waiting_room: true },
-              }),
-            })
-            webinar.zoomMeetingId = String(created.id)
-            webinar.joinUrl = created.join_url
-          } catch (error) {
-            send(response, error.status || 502, { message: error.message })
+          const hrefIsValid = !updated.href || (updated.href.startsWith('/') && !updated.href.startsWith('//')) || validHttpsUrl(updated.href)
+          if (updated.title.length < 3 || updated.description.length < 10 || !hrefIsValid || (updated.expiresAt && Number.isNaN(Date.parse(updated.expiresAt)))) {
+            reply(422, { message: 'Check the title, description, link, and optional end date.' })
             return
           }
+          await upsertTableItem('spotlights', updated)
+          reply(200, { item: updated })
+          return
         }
-        await updateStore((store) => { store.webinars.unshift(webinar) })
-        send(response, 201, { webinar }, { 'Location': `/api/admin/webinars/${webinar.id}` })
-        return
-      }
-      if (method === 'PATCH' && /^\/api\/admin\/webinars\/[\w-]+$/.test(url.pathname)) {
-        const id = url.pathname.split('/').at(-1)
-        const payload = await readJson(request)
-        const found = await updateStore(async (store) => {
-          const webinar = store.webinars.find((item) => item.id === id)
-          if (!webinar) return null
+
+        if (method === 'DELETE' && /^\/api\/admin\/spotlights\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          const deleted = await deleteTableItem('spotlights', id)
+          if (!deleted) {
+            reply(404, { message: 'Announcement not found.' })
+            return
+          }
+          reply(200, { deleted: true })
+          return
+        }
+
+        if (method === 'PATCH' && url.pathname === '/api/admin/settings') {
+          const payload = await readJson(request)
+          const telegramUrl = normalise(payload.telegramUrl, 500)
+          const whatsappUrl = normalise(payload.whatsappUrl, 500)
+          if (telegramUrl && !validHttpsUrl(telegramUrl, ['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'])) {
+            reply(422, { message: 'Enter a valid HTTPS Telegram channel link.' })
+            return
+          }
+          if (whatsappUrl && !validHttpsUrl(whatsappUrl, ['wa.me', 'www.wa.me', 'api.whatsapp.com', 'chat.whatsapp.com'])) {
+            reply(422, { message: 'Enter a valid HTTPS WhatsApp link.' })
+            return
+          }
+          await updateSettings((settings) => {
+            settings.telegramUrl = telegramUrl
+            settings.whatsappUrl = whatsappUrl
+          })
+          reply(200, { settings: { telegramUrl, whatsappUrl } })
+          return
+        }
+
+        if (method === 'POST' && url.pathname === '/api/admin/webinars') {
+          const payload = await readJson(request)
+          const webinar = {
+            id: randomUUID(),
+            title: normalise(payload.title, 180),
+            description: normalise(payload.description, 2000),
+            startsAt: normalise(payload.startsAt, 60),
+            timeZone: normalise(payload.timeZone, 80) || 'Asia/Kolkata',
+            durationMinutes: Number(payload.durationMinutes || 60),
+            speaker: normalise(payload.speaker, 120),
+            status: payload.status === 'draft' ? 'draft' : 'published',
+            zoomMeetingId: '',
+            joinUrl: normalise(payload.joinUrl, 500),
+            registrationUrl: normalise(payload.registrationUrl, 500),
+            ctaLabel: normalise(payload.ctaLabel, 60),
+            createdAt: new Date().toISOString(),
+          }
+          const errors = {}
+          if (webinar.title.length < 3) errors.title = 'Enter a webinar title.'
+          if (!isFutureDate(webinar.startsAt)) errors.startsAt = 'Choose a date and time in the future.'
+          if (!isTimeZone(webinar.timeZone)) errors.timeZone = 'Choose a valid time zone.'
+          if (!Number.isInteger(webinar.durationMinutes) || webinar.durationMinutes < 15 || webinar.durationMinutes > 1440) errors.durationMinutes = 'Duration must be between 15 minutes and 24 hours.'
+          if (webinar.joinUrl && !validHttpsUrl(webinar.joinUrl, ['*.zoom.us'])) errors.joinUrl = 'Use a valid HTTPS Zoom meeting URL or create one with Zoom.'
+          if (webinar.registrationUrl && !validHttpsUrl(webinar.registrationUrl)) errors.registrationUrl = 'Enter a valid HTTPS registration link.'
+          if (Object.keys(errors).length) {
+            reply(422, { message: 'Please correct the webinar details.', errors })
+            return
+          }
+          if (!webinar.joinUrl && payload.createZoom === true) {
+            try {
+              const created = await zoomRequest('/users/me/meetings', {
+                method: 'POST',
+                body: JSON.stringify({
+                  topic: webinar.title,
+                  type: 2,
+                  start_time: new Date(webinar.startsAt).toISOString(),
+                  duration: webinar.durationMinutes,
+                  timezone: webinar.timeZone,
+                  agenda: webinar.description,
+                  settings: { join_before_host: false, waiting_room: true },
+                }),
+              })
+              webinar.zoomMeetingId = String(created.id)
+              webinar.joinUrl = created.join_url
+            } catch (error) {
+              reply(error.status || 502, { message: error.message })
+              return
+            }
+          }
+          await upsertTableItem('webinars', webinar)
+          reply(201, { webinar }, { 'Location': `/api/admin/webinars/${webinar.id}` })
+          return
+        }
+
+        if (method === 'PATCH' && /^\/api\/admin\/webinars\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          const payload = await readJson(request)
+          const webinar = await readTableItem('webinars', id)
+          if (!webinar) {
+            reply(404, { message: 'Webinar not found.' })
+            return
+          }
           const title = normalise(payload.title, 180)
           const startsAt = normalise(payload.startsAt, 60)
           const description = normalise(payload.description, 2000)
@@ -726,10 +1035,21 @@ export function createApiServer() {
           const registrationUrl = normalise(payload.registrationUrl ?? webinar.registrationUrl, 500)
           const ctaLabel = normalise(payload.ctaLabel ?? webinar.ctaLabel, 60)
           const joinUrl = normalise(payload.joinUrl ?? webinar.joinUrl, 500)
-          if (registrationUrl && !validHttpsUrl(registrationUrl)) return { error: 'Enter a valid HTTPS registration link.' }
-          if (joinUrl && !validHttpsUrl(joinUrl, ['*.zoom.us'])) return { error: 'Enter a valid HTTPS Zoom link.' }
+          if (registrationUrl && !validHttpsUrl(registrationUrl)) {
+            reply(422, { message: 'Enter a valid HTTPS registration link.' })
+            return
+          }
+          if (joinUrl && !validHttpsUrl(joinUrl, ['*.zoom.us'])) {
+            reply(422, { message: 'Enter a valid HTTPS Zoom link.' })
+            return
+          }
+          const validStartDate = Number.isFinite(Date.parse(startsAt))
+          const requiresFuture = status === 'published' && (startsAt !== webinar.startsAt || webinar.status !== 'published')
+          if (title.length < 3 || !validStartDate || (requiresFuture && !isFutureDate(startsAt)) || !isTimeZone(timeZone) || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 1440) {
+            reply(422, { message: 'Check the title, valid time zone, future date, and 15–1440 minute duration.' })
+            return
+          }
           const changedZoomFields = title !== webinar.title || startsAt !== webinar.startsAt || description !== webinar.description || durationMinutes !== webinar.durationMinutes || timeZone !== webinar.timeZone
-          if (title.length < 3 || !isFutureDate(startsAt) || !isTimeZone(timeZone) || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 1440) return { error: 'Check the title, valid time zone, future date, and 15–1440 minute duration.' }
           if (webinar.zoomMeetingId && changedZoomFields) {
             try {
               await zoomRequest(`/meetings/${encodeURIComponent(webinar.zoomMeetingId)}`, {
@@ -737,50 +1057,50 @@ export function createApiServer() {
                 body: JSON.stringify({ topic: title, start_time: new Date(startsAt).toISOString(), duration: durationMinutes, timezone: timeZone, agenda: description }),
               })
             } catch (error) {
-              return { error: error.message, status: error.status || 502 }
+              reply(error.status || 502, { message: error.message })
+              return
             }
           }
-          Object.assign(webinar, { title, description, startsAt, durationMinutes, timeZone, speaker: normalise(payload.speaker, 120), status, joinUrl, registrationUrl, ctaLabel })
-          return { webinar }
-        })
-        if (!found) {
-          send(response, 404, { message: 'Webinar not found.' })
+          const updated = {
+            ...webinar,
+            title,
+            description,
+            startsAt,
+            durationMinutes,
+            timeZone,
+            speaker: normalise(payload.speaker, 120),
+            status,
+            joinUrl,
+            registrationUrl,
+            ctaLabel,
+          }
+          await upsertTableItem('webinars', updated)
+          reply(200, { webinar: updated })
           return
         }
-        if (found.error) {
-          send(response, found.status || 422, { message: found.error })
-          return
-        }
-        send(response, 200, { webinar: found.webinar })
-        return
-      }
-      if (method === 'DELETE' && /^\/api\/admin\/webinars\/[\w-]+$/.test(url.pathname)) {
-        const id = url.pathname.split('/').at(-1)
-        const found = await updateStore((store) => {
-          const index = store.webinars.findIndex((item) => item.id === id)
-          if (index === -1) return false
-          store.webinars.splice(index, 1)
-          return true
-        })
-        if (!found) {
-          send(response, 404, { message: 'Webinar not found.' })
-          return
-        }
-        send(response, 200, { deleted: true })
-        return
-      }
-    }
 
-    if ((method === 'GET' || method === 'HEAD') && !url.pathname.startsWith('/api/')) {
-      await serveFrontend(request, response, url.pathname)
-      return
+        if (method === 'DELETE' && /^\/api\/admin\/webinars\/[\w-]+$/.test(url.pathname)) {
+          const id = url.pathname.split('/').at(-1)
+          const found = await deleteTableItem('webinars', id)
+          if (!found) {
+            reply(404, { message: 'Webinar not found.' })
+            return
+          }
+          reply(200, { deleted: true })
+          return
+        }
+      }
+
+      if ((method === 'GET' || method === 'HEAD') && !url.pathname.startsWith('/api/')) {
+        await serveFrontend(request, response, url.pathname)
+        return
+      }
+      reply(404, { message: 'Route not found.' })
+    } catch (error) {
+      console.error('API request failed:', error.message)
+      const invalidBody = error.message === 'Request body is too large.' || error.message === 'Request body must be valid JSON.'
+      reply(invalidBody ? 400 : 500, { message: invalidBody ? error.message : 'Unable to process this request. Please try again.' })
     }
-    send(response, 404, { message: 'Route not found.' })
-  } catch (error) {
-    console.error('API request failed:', error.message)
-    const invalidBody = error.message === 'Request body is too large.' || error.message === 'Request body must be valid JSON.'
-    send(response, invalidBody ? 400 : 500, { message: invalidBody ? error.message : 'Unable to process this request. Please try again.' })
-  }
   })
 }
 

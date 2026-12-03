@@ -7,18 +7,41 @@ export function validateContent(input) {
   const required = (value, max, label) => { const result = text(value, max); if (!result) throw new Error(`Enter ${label}.`); return result }
   const list = (value, max, label) => { if (!Array.isArray(value) || value.length > max || value.some(x => !x || typeof x !== 'object')) throw new Error(`Provide up to ${max} ${label}.`); return value }
   const https = value => { try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password } catch { return false } }
+  const hasControlOrSpace = value => /\s/.test(value) || Array.from(value).some(ch => ch.charCodeAt(0) < 32)
+  const safeInternalPath = value => typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.includes('..') && !hasControlOrSpace(value)
+  const linkValid = (value, { allowInternal = true, allowEmpty = true } = {}) => {
+    if (!value) return allowEmpty
+    if (typeof value !== 'string') return false
+    const trimmed = value.trim()
+    if (!trimmed) return allowEmpty
+    if (allowInternal && safeInternalPath(trimmed)) return true
+    return https(trimmed)
+  }
+  const websiteValid = value => {
+    if (!value) return true
+    if (typeof value !== 'string') return false
+    const trimmed = value.trim()
+    if (!trimmed) return true
+    if (hasControlOrSpace(trimmed)) return false
+    if (trimmed.includes('://')) return https(trimmed)
+    return https(`https://${trimmed}`) && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?:\/[^\s]*)?$/i.test(trimmed)
+  }
   const imageValid = value => {
     if (!value) return true
     if (typeof value !== 'string') return false
     const trimmed = value.trim()
     if (!trimmed) return true
+    if (trimmed.includes('..')) return false
     if (https(trimmed)) return true
-    return /^\/(?!\/)[\w/.-]+\.(jpg|jpeg|png|webp|svg|gif)$/i.test(trimmed)
+    return /^\/(?!\/)[\w/.-]+\.(jpg|jpeg|png|webp|svg|gif|ico)$/i.test(trimmed)
   }
+
+  const rawDelay = input.popupDelay === undefined || input.popupDelay === null || input.popupDelay === '' ? 4 : Number(input.popupDelay)
+  if (!Number.isFinite(rawDelay) || rawDelay < 1 || rawDelay > 60) throw new Error('Popup delay must be between 1 and 60 seconds.')
 
   const result = {
     popupEnabled: input.popupEnabled !== false,
-    popupDelay: Math.max(1, Math.min(60, Number(input.popupDelay) || 4)),
+    popupDelay: Math.round(rawDelay),
     popupTitle: required(input.popupTitle, 180, 'a popup headline'),
     popupText: text(input.popupText, 1000),
     videoUrl: text(input.videoUrl, 500)
@@ -29,7 +52,7 @@ export function validateContent(input) {
     result[key] = list(input[key] ?? defaultContent[key] ?? [], 50, key).map(entry => {
       if (key === 'gallery') {
         const image = text(entry.image, 500)
-        if (!https(image) && !/^\/(?!\/)[\w/.-]+\.(jpg|jpeg|png|webp|svg|gif)$/i.test(image)) throw new Error('Gallery images must use an HTTPS URL or a local image path.')
+        if (!image || !imageValid(image)) throw new Error('Gallery images must use an HTTPS URL or a local image path.')
         return { title: text(entry.title, 150), city: text(entry.city, 80), image }
       }
       if (key === 'testimonials') {
@@ -37,15 +60,22 @@ export function validateContent(input) {
         if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 5)) throw new Error('Choose a class clarity rating from 1 to 5.')
         return { name: required(entry.name, 120, 'a learner name'), role: text(entry.role, 120), quote: text(entry.quote, 2000), rating }
       }
-      return { slug: text(entry.slug, 80).replace(/[^a-z-]/g, ''), title: text(entry.title, 160), body: text(entry.body, 12000) }
+      const slug = required(entry.slug, 80, 'a policy slug').toLowerCase()
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('Policy slugs can contain lowercase letters, numbers, and single hyphens.')
+      return { slug, title: required(entry.title, 160, 'a policy title'), body: text(entry.body, 12000) }
     })
   }
+  if (new Set(result.policies.map(p => p.slug)).size !== result.policies.length) throw new Error('Each policy page needs a unique slug.')
 
   const contact = input.contact ?? defaultContent.contact
-  result.contact = Object.fromEntries(Object.entries({ title:180, description:1000, location:300, phone:30, email:254 }).map(([key,max]) => [key,required(contact?.[key],max,`contact ${key}`)]))
-  if (contact?.website != null) result.contact.website = text(contact.website, 120)
+  result.contact = Object.fromEntries(Object.entries({ title: 180, description: 1000, location: 300, phone: 30, email: 254 }).map(([key, max]) => [key, required(contact?.[key], max, `contact ${key}`)]))
+  if (contact?.website != null) {
+    const website = text(contact.website, 120)
+    if (!websiteValid(website)) throw new Error('Enter a valid website domain or HTTPS URL.')
+    result.contact.website = website
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.contact.email)) throw new Error('Enter a valid contact email.')
-  if (!/^\+?[\d\s().-]{7,30}$/.test(result.contact.phone) || result.contact.phone.replace(/\D/g,'').length < 7) throw new Error('Enter a valid contact phone number.')
+  if (!/^\+?[\d\s().-]{7,30}$/.test(result.contact.phone) || result.contact.phone.replace(/\D/g, '').length < 7) throw new Error('Enter a valid contact phone number.')
 
   result.registrationLabel = required(input.registrationLabel ?? defaultContent.registrationLabel, 60, 'a registration button label')
   result.communityLabel = required(input.communityLabel ?? defaultContent.communityLabel, 60, 'a community button label')
@@ -85,6 +115,8 @@ export function validateContent(input) {
   if (!imageValid(logo)) throw new Error('Brand logo must be a valid HTTPS URL or local image path.')
   const favicon = text(brand.favicon ?? defaultContent.brand?.favicon, 500)
   if (!imageValid(favicon)) throw new Error('Favicon must be a valid HTTPS URL or local image path.')
+  const headerCtaUrl = text(brand.headerCtaUrl ?? defaultContent.brand?.headerCtaUrl ?? '', 500)
+  if (!linkValid(headerCtaUrl, { allowInternal: true, allowEmpty: true })) throw new Error('Header CTA URL must be a valid HTTPS URL or internal path.')
   result.brand = {
     name: required(brand.name ?? defaultContent.brand?.name ?? 'Mubsa Fin Institute°', 100, 'brand name'),
     shortName: text(brand.shortName ?? defaultContent.brand?.shortName ?? 'Mubsa Fin Institute', 80),
@@ -93,7 +125,7 @@ export function validateContent(input) {
     logo: logo || '/mubsa-logo.jpg',
     favicon: favicon || '/favicon.svg',
     headerCtaLabel: text(brand.headerCtaLabel ?? defaultContent.brand?.headerCtaLabel ?? 'MUBSA MAGIC', 60),
-    headerCtaUrl: text(brand.headerCtaUrl ?? defaultContent.brand?.headerCtaUrl ?? '', 500)
+    headerCtaUrl
   }
 
   // Hero validation
@@ -103,6 +135,10 @@ export function validateContent(input) {
   if (!imageValid(heroImage)) throw new Error('Hero image must be a valid HTTPS URL or local image path.')
   const workshopImage = text(hero.workshopImage ?? defaultContent.hero?.workshopImage, 500)
   if (!imageValid(workshopImage)) throw new Error('Workshop image must be a valid HTTPS URL or local image path.')
+  const primaryCtaLink = text(hero.primaryCtaLink ?? defaultContent.hero?.primaryCtaLink ?? '/webinar', 200)
+  if (!linkValid(primaryCtaLink, { allowInternal: true, allowEmpty: true })) throw new Error('Primary CTA link must be a valid internal path or HTTPS URL.')
+  const secondaryCtaLink = text(hero.secondaryCtaLink ?? defaultContent.hero?.secondaryCtaLink ?? '/courses', 200)
+  if (!linkValid(secondaryCtaLink, { allowInternal: true, allowEmpty: true })) throw new Error('Secondary CTA link must be a valid internal path or HTTPS URL.')
   result.hero = {
     kicker: text(hero.kicker ?? defaultContent.hero?.kicker ?? 'MARKET INTELLIGENCE · STRATEGIC ANALYSIS · RISK DISCIPLINE', 200),
     title: required(hero.title ?? defaultContent.hero?.title ?? "Don't just follow the market.\nLearn to read it.", 300, 'hero headline'),
@@ -110,9 +146,9 @@ export function validateContent(input) {
     image: heroImage || '/client-founder.jpg',
     workshopImage: workshopImage || '/mubsa-workshop-learning.png',
     primaryCtaText: text(hero.primaryCtaText ?? defaultContent.hero?.primaryCtaText ?? 'Join MARKET DNA', 60),
-    primaryCtaLink: text(hero.primaryCtaLink ?? defaultContent.hero?.primaryCtaLink ?? '/webinar', 200),
+    primaryCtaLink: primaryCtaLink || '/webinar',
     secondaryCtaText: text(hero.secondaryCtaText ?? defaultContent.hero?.secondaryCtaText ?? 'Explore Courses', 60),
-    secondaryCtaLink: text(hero.secondaryCtaLink ?? defaultContent.hero?.secondaryCtaLink ?? '/courses', 200),
+    secondaryCtaLink: secondaryCtaLink || '/courses',
     communityCtaText: text(hero.communityCtaText ?? defaultContent.hero?.communityCtaText ?? 'The 5% Club', 60),
     badgeText: text(hero.badgeText ?? defaultContent.hero?.badgeText ?? 'STRUCTURED MARKET LEARNING', 100)
   }
@@ -161,11 +197,13 @@ export function validateContent(input) {
 
   // Community validation
   const comm = input.community ?? defaultContent.community ?? {}
+  const communityButtonUrl = text(comm.buttonUrl ?? defaultContent.community?.buttonUrl ?? '', 500)
+  if (!linkValid(communityButtonUrl, { allowInternal: true, allowEmpty: true })) throw new Error('Community button URL must be a valid HTTPS URL or internal path.')
   result.community = {
     title: text(comm.title ?? defaultContent.community?.title ?? 'WE GROW TOGETHER.', 140),
     text: text(comm.text ?? defaultContent.community?.text ?? 'Be part of our growing community. Join our public Telegram channel to stay connected.', 600),
     buttonLabel: text(comm.buttonLabel ?? defaultContent.community?.buttonLabel ?? 'Join our 5% CLUB', 60),
-    buttonUrl: text(comm.buttonUrl ?? defaultContent.community?.buttonUrl ?? '', 500)
+    buttonUrl: communityButtonUrl
   }
 
   // Footer validation
@@ -175,15 +213,6 @@ export function validateContent(input) {
     disclaimer: text(footer.disclaimer ?? defaultContent.footer?.disclaimer ?? 'Trading and investing involve risk, including possible loss of capital. Course content is educational and does not guarantee profits or replace financial advice based on individual circumstances.', 1000),
     copyright: text(footer.copyright ?? defaultContent.footer?.copyright ?? 'Mubsa Fin Institute. All rights reserved.', 200)
   }
-
-  // Media Library
-  result.mediaLibrary = Array.isArray(input.mediaLibrary) ? input.mediaLibrary.slice(0, 100).map(item => ({
-    id: text(item.id, 80),
-    name: text(item.name, 120),
-    url: text(item.url, 500),
-    size: Number(item.size) || 0,
-    uploadedAt: text(item.uploadedAt, 40)
-  })) : (defaultContent.mediaLibrary || [])
 
   return result
 }
