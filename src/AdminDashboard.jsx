@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import './admin.css'
 import ContentManager, { EnquiryManager } from './ContentManager'
 
-const pageTimestamp = Date.now()
 const emptyWebinar = () => ({ title: '', description: '', startsAt: '', durationMinutes: 60, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata', speaker: 'Instructor name', status: 'published', joinUrl: '', registrationUrl: '', ctaLabel: '', createZoom: false })
 const formatDate = (value, zone = 'Asia/Kolkata') => new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })
 const toLocalDateTimeInput = (value) => { const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) }
@@ -47,21 +46,62 @@ export default function AdminDashboard() {
   const [editingId, setEditingId] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState({ type: '', text: '' })
+  const [now, setNow] = useState(() => Date.now())
 
-  const upcoming = useMemo(() => data.webinars.filter((item) => Date.parse(item.startsAt) > pageTimestamp).length, [data.webinars])
+  const upcomingWebinars = useMemo(
+    () =>
+      data.webinars
+        .filter((item) => item.status === 'published' && Date.parse(item.startsAt) > now)
+        .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
+    [data.webinars, now]
+  )
+  const upcoming = upcomingWebinars.length
+  const nextUpcomingWebinar = upcomingWebinars[0] || null
 
-  const loadDashboard = async () => {
-    const result = await api('/api/admin/dashboard')
-    setData(result)
-    setAuthenticated(true)
+  const brandLogo = data.settings?.content?.brand?.logo || '/mubsa-logo.jpg'
+  const brandName = data.settings?.content?.brand?.name || 'Mubsa Fin Institute'
+
+  const selectTab = (nextTab) => {
+    setTab(nextTab)
+    setNotice({ type: '', text: '' })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  useEffect(() => {
-    api('/api/admin/dashboard')
-      .then((result) => { setData(result); setAuthenticated(true) })
-      .catch(() => setAuthenticated(false))
-      .finally(() => setChecking(false))
+  const loadDashboard = useCallback(async () => {
+    const result = await api('/api/admin/dashboard')
+    setData(result)
+    setNow(Date.now())
+    setAuthenticated(true)
   }, [])
+
+  useEffect(() => {
+    let active = true
+    api('/api/admin/dashboard')
+      .then((result) => {
+        if (!active) return
+        setData(result)
+        setNow(Date.now())
+        setAuthenticated(true)
+      })
+      .catch(() => { if (active) setAuthenticated(false) })
+      .finally(() => { if (active) setChecking(false) })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!authenticated) return undefined
+    const refreshLive = () => {
+      if (document.hidden) return
+      setNow(Date.now())
+      loadDashboard().catch(() => {})
+    }
+    const timer = setInterval(refreshLive, 30000)
+    document.addEventListener('visibilitychange', refreshLive)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshLive)
+    }
+  }, [authenticated, loadDashboard])
 
   const login = async (event) => {
     event.preventDefault()
@@ -93,7 +133,11 @@ export default function AdminDashboard() {
     setBusy(true)
     setNotice({ type: '', text: '' })
     try {
-      const payload = { ...webinar, startsAt: new Date(webinar.startsAt).toISOString() }
+      const parsedDate = new Date(webinar.startsAt)
+      if (!webinar.startsAt || Number.isNaN(parsedDate.getTime())) {
+        throw new Error('Choose a valid seminar date and time.')
+      }
+      const payload = { ...webinar, startsAt: parsedDate.toISOString() }
       const result = await api(editingId ? `/api/admin/webinars/${editingId}` : '/api/admin/webinars', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
       setWebinar(emptyWebinar())
       setEditingId('')
@@ -113,7 +157,7 @@ export default function AdminDashboard() {
       description: item.description,
       startsAt: toLocalDateTimeInput(item.startsAt),
       durationMinutes: item.durationMinutes,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+      timeZone: item.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
       speaker: item.speaker || '',
       status: item.status,
       joinUrl: item.joinUrl || '',
@@ -121,8 +165,7 @@ export default function AdminDashboard() {
       ctaLabel: item.ctaLabel || '',
       createZoom: false
     })
-    setTab('Webinars')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    selectTab('Webinars')
   }
 
   const removeWebinar = async (item) => {
@@ -141,7 +184,8 @@ export default function AdminDashboard() {
     setBusy(true)
     setNotice({ type: '', text: '' })
     try {
-      await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(data.settings) })
+      await api('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ telegramUrl: data.settings.telegramUrl, whatsappUrl: data.settings.whatsappUrl }) })
+      await loadDashboard()
       setNotice({ type: 'success', text: 'Public links updated across website and communication channels.' })
     } catch (error) {
       setNotice({ type: 'error', text: error.message })
@@ -156,7 +200,7 @@ export default function AdminDashboard() {
     return (
       <main className="admin-shell admin-login-shell">
         <a className="admin-brand" href="/">
-          <img className="admin-brand-logo" src="/mubsa-logo.jpg" alt="Mubsa Fin Institute" />
+          <img className="admin-brand-logo" src={brandLogo} alt={brandName} />
         </a>
         <section className="admin-login-card">
           <p className="eyebrow">PRIVATE ADMIN SPACE</p>
@@ -186,11 +230,12 @@ export default function AdminDashboard() {
     <main className="admin-shell">
       <header className="admin-topbar">
         <a className="admin-brand" href="/">
-          <img className="admin-brand-logo" src="/mubsa-logo.jpg" alt="Mubsa Fin Institute" />
+          <img className="admin-brand-logo" src={brandLogo} alt={brandName} />
         </a>
         <div>
-          <span className="admin-session-state"><i /> Secure session</span>
-          <button className="admin-logout" onClick={logout}>Sign out</button>
+          <span className="admin-session-state"><i /> Live sync active</span>
+          <button type="button" className="admin-logout" onClick={() => loadDashboard().catch(() => {})}>Refresh</button>
+          <button type="button" className="admin-logout" onClick={logout}>Sign out</button>
         </div>
       </header>
 
@@ -209,9 +254,10 @@ export default function AdminDashboard() {
         <nav className="admin-tabs" aria-label="Admin sections">
           {TABS.map(({ id, label }) => (
             <button
+              type="button"
               key={id}
               className={tab === id ? 'active' : ''}
-              onClick={() => { setTab(id); window.scrollTo({ top: 0, behavior: 'smooth' }) }}
+              onClick={() => selectTab(id)}
             >
               {label}
               {id === 'Registrations' && <b>{data.registrations.length}</b>}
@@ -255,66 +301,26 @@ export default function AdminDashboard() {
               <p className="admin-muted">Click any section below to update texts, images, and settings on the live website:</p>
 
               <div className="admin-quick-grid">
-                <div className="admin-quick-card" onClick={() => setTab('Branding & Logo')}>
-                  <div className="admin-quick-icon">🏷️</div>
-                  <h3>Branding & Logo</h3>
-                  <p>Change website title, short name, descriptor, upload logo image & browser favicon.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Hero Section')}>
-                  <div className="admin-quick-icon">🚀</div>
-                  <h3>Hero Banner & Images</h3>
-                  <p>Customize homepage headline, subtitle, buttons, hero illustration & workshop photos.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('About & Founder')}>
-                  <div className="admin-quick-icon">👤</div>
-                  <h3>Founder & About Details</h3>
-                  <p>Update Mubarak Ahmad’s biography, portrait photos, vision, mission & engineering story.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Media Library')}>
-                  <div className="admin-quick-icon">🖼️</div>
-                  <h3>Media & Image Library</h3>
-                  <p>Upload new photos from your device, copy URLs, and manage event gallery images.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Courses')}>
-                  <div className="admin-quick-icon">📚</div>
-                  <h3>Courses & Curriculum</h3>
-                  <p>Edit course modules, syllabus topics, descriptions, and learning focuses.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Key Numbers')}>
-                  <div className="admin-quick-icon">📊</div>
-                  <h3>Key Stats & Metrics</h3>
-                  <p>Customize statistics counters (e.g. 5+ Years Market Education, 100+ Webinars).</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Roadmap & Stages')}>
-                  <div className="admin-quick-icon">🛤️</div>
-                  <h3>Market DNA Stages</h3>
-                  <p>Configure the 5 learning roadmap steps (Learn, Analyse, Plan, Practice, Progress).</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Testimonials')}>
-                  <div className="admin-quick-icon">⭐</div>
-                  <h3>Student Reviews</h3>
-                  <p>Manage learner testimonials, feedback quotes, and 5-star ratings.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Popups & Banners')}>
-                  <div className="admin-quick-icon">🔔</div>
-                  <h3>Popups & Banners</h3>
-                  <p>Configure welcome registration modal, popup delay, and YouTube insight video.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Contact')}>
-                  <div className="admin-quick-icon">📞</div>
-                  <h3>Contact & Location</h3>
-                  <p>Edit office location, email, phone numbers, and official website URL.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Footer & Legal')}>
-                  <div className="admin-quick-icon">⚖️</div>
-                  <h3>Footer & Policy Pages</h3>
-                  <p>Customize footer disclaimers, copyright notice, and legal policy pages.</p>
-                </div>
-                <div className="admin-quick-card" onClick={() => setTab('Webinars')}>
-                  <div className="admin-quick-icon">📅</div>
-                  <h3>Webinar Management</h3>
-                  <p>Create and schedule upcoming seminars with Zoom integration.</p>
-                </div>
+                {[
+                  ['Branding & Logo', '🏷️', 'Branding & Logo', 'Change website title, short name, descriptor, upload logo image & browser favicon.'],
+                  ['Hero Section', '🚀', 'Hero Banner & Images', 'Customize homepage headline, subtitle, buttons, hero illustration & workshop photos.'],
+                  ['About & Founder', '👤', 'Founder & About Details', 'Update Mubarak Ahmad’s biography, portrait photos, vision, mission & engineering story.'],
+                  ['Media Library', '🖼️', 'Media & Image Library', 'Upload new photos from your device, copy URLs, and manage event gallery images.'],
+                  ['Courses', '📚', 'Courses & Curriculum', 'Edit course modules, syllabus topics, descriptions, and learning focuses.'],
+                  ['Key Numbers', '📊', 'Key Stats & Metrics', 'Customize statistics counters (e.g. 5+ Years Market Education, 100+ Webinars).'],
+                  ['Roadmap & Stages', '🛤️', 'Market DNA Stages', 'Configure the 5 learning roadmap steps (Learn, Analyse, Plan, Practice, Progress).'],
+                  ['Testimonials', '⭐', 'Student Reviews', 'Manage learner testimonials, feedback quotes, and 5-star ratings.'],
+                  ['Popups & Banners', '🔔', 'Popups & Banners', 'Configure welcome registration modal, popup delay, and YouTube insight video.'],
+                  ['Contact', '📞', 'Contact & Location', 'Edit office location, email, phone numbers, and official website URL.'],
+                  ['Footer & Legal', '⚖️', 'Footer & Policy Pages', 'Customize footer disclaimers, copyright notice, and legal policy pages.'],
+                  ['Webinars', '📅', 'Webinar Management', 'Create and schedule upcoming seminars with Zoom integration.'],
+                ].map(([targetTab, icon, title, desc]) => (
+                  <button type="button" className="admin-quick-card" key={targetTab} onClick={() => selectTab(targetTab)}>
+                    <div className="admin-quick-icon" aria-hidden="true">{icon}</div>
+                    <h3>{title}</h3>
+                    <p>{desc}</p>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -324,13 +330,13 @@ export default function AdminDashboard() {
                   <p className="eyebrow">NEXT EVENT</p>
                   <h2>Upcoming Public Webinar</h2>
                 </div>
-                <button className="admin-secondary" onClick={() => { setWebinar(emptyWebinar()); setEditingId(''); setTab('Webinars') }}>
+                <button type="button" className="admin-secondary" onClick={() => { setWebinar(emptyWebinar()); setEditingId(''); selectTab('Webinars') }}>
                   Create webinar
                 </button>
               </div>
-              {data.webinars.find((item) => item.status === 'published' && Date.parse(item.startsAt) > pageTimestamp) ? (
+              {nextUpcomingWebinar ? (
                 <WebinarSummary
-                  webinar={data.webinars.find((item) => item.status === 'published' && Date.parse(item.startsAt) > pageTimestamp)}
+                  webinar={nextUpcomingWebinar}
                   onEdit={editWebinar}
                 />
               ) : (
@@ -364,7 +370,7 @@ export default function AdminDashboard() {
                 <label>
                   Date and time
                   <input required type="datetime-local" value={webinar.startsAt} onChange={(event) => setWebinar({ ...webinar, startsAt: event.target.value })} />
-                  <small>Shown in your browser time zone: {webinar.timeZone}</small>
+                  <small>Saved with time zone: {webinar.timeZone}</small>
                 </label>
                 <label>
                   Duration
@@ -390,7 +396,7 @@ export default function AdminDashboard() {
               </div>
               <label>
                 Registration button label
-                <input maxLength="60" value={webinar.ctaLabel} onChange={event => setWebinar({ ...webinar, ctaLabel: event.target.value })} placeholder="Use default label from Links & buttons" />
+                <input maxLength="60" value={webinar.ctaLabel} onChange={event => setWebinar({ ...webinar, ctaLabel: event.target.value })} placeholder="Use default label from Social Links" />
               </label>
               <label>
                 External registration URL (optional)
@@ -399,8 +405,18 @@ export default function AdminDashboard() {
               </label>
               <label>
                 Zoom meeting join URL (optional)
-                <input type="url" value={webinar.joinUrl} onChange={(event) => setWebinar({ ...webinar, joinUrl: event.target.value })} placeholder="https://zoom.us/j/..." />
+                <input type="url" value={webinar.joinUrl} onChange={(event) => setWebinar({ ...webinar, joinUrl: event.target.value, createZoom: event.target.value ? false : webinar.createZoom })} placeholder="https://zoom.us/j/..." />
               </label>
+              {!editingId && !webinar.joinUrl && (
+                <label className="admin-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(webinar.createZoom)}
+                    onChange={(event) => setWebinar({ ...webinar, createZoom: event.target.checked })}
+                  />
+                  <span>Automatically create a Zoom meeting via configured Zoom Server-to-Server OAuth</span>
+                </label>
+              )}
               <div className="admin-form-actions">
                 <button className="admin-primary" disabled={busy}>{busy ? 'Saving…' : editingId ? 'Update webinar' : 'Publish webinar'}</button>
                 {editingId && <button className="admin-secondary" type="button" onClick={() => { setWebinar(emptyWebinar()); setEditingId('') }}>Cancel editing</button>}
@@ -486,40 +502,40 @@ export default function AdminDashboard() {
         )}
 
         {tab === 'Settings' && (
-          <>
-            <section className="admin-settings-grid">
-              <form className="admin-panel admin-form" onSubmit={saveSettings}>
-                <div className="admin-panel-head">
-                  <div>
-                    <p className="eyebrow">COMMUNICATION CHANNELS</p>
-                    <h2>Telegram & WhatsApp</h2>
-                  </div>
+          <section className="admin-settings-grid">
+            <form className="admin-panel admin-form" onSubmit={saveSettings}>
+              <div className="admin-panel-head">
+                <div>
+                  <p className="eyebrow">COMMUNICATION CHANNELS</p>
+                  <h2>Telegram & WhatsApp</h2>
                 </div>
-                <p className="admin-muted">These direct links appear in the top announcement ticker, public popup, floating social dock, and contact sections.</p>
-                <label>
-                  Free Telegram channel link
-                  <input type="url" value={data.settings.telegramUrl} onChange={(event) => setData({ ...data, settings: { ...data.settings, telegramUrl: event.target.value } })} placeholder="https://t.me/yourchannel" />
-                </label>
-                <label>
-                  WhatsApp direct link
-                  <input type="url" value={data.settings.whatsappUrl} onChange={(event) => setData({ ...data, settings: { ...data.settings, whatsappUrl: event.target.value } })} placeholder="https://wa.me/91..." />
-                </label>
+              </div>
+              <p className="admin-muted">These direct links appear in the top announcement ticker, public popup, floating social dock, and contact sections.</p>
+              <label>
+                Free Telegram channel link
+                <input type="url" value={data.settings.telegramUrl || ''} onChange={(event) => setData({ ...data, settings: { ...data.settings, telegramUrl: event.target.value } })} placeholder="https://t.me/yourchannel" />
+              </label>
+              <label>
+                WhatsApp direct link
+                <input type="url" value={data.settings.whatsappUrl || ''} onChange={(event) => setData({ ...data, settings: { ...data.settings, whatsappUrl: event.target.value } })} placeholder="https://wa.me/91..." />
+              </label>
+              <div className="admin-form-actions">
                 <button className="admin-primary" disabled={busy}>{busy ? 'Saving…' : 'Save public links'}</button>
-              </form>
-              <aside className="admin-panel setup-note">
-                <p className="eyebrow">INTEGRATION CHECKLIST</p>
-                <h2>External Delivery Services</h2>
-                <ul>
-                  <li>Zoom Server-to-Server OAuth credentials and meeting write scope</li>
-                  <li>Resend API key and a verified sender domain for email notifications</li>
-                  <li>Meta WhatsApp Cloud API access token and phone number ID</li>
-                  <li>An approved WhatsApp confirmation template with four body parameters</li>
-                </ul>
-                <p>Only backend environment variables are used for secrets. A missing service is shown as “not configured”; registrations are still safely saved.</p>
-              </aside>
-            </section>
-            <ContentManager section="Social Links" />
-          </>
+                <button type="button" className="admin-secondary" onClick={() => selectTab('Social Links')}>Edit Social Links & Button Labels →</button>
+              </div>
+            </form>
+            <aside className="admin-panel setup-note">
+              <p className="eyebrow">INTEGRATION CHECKLIST</p>
+              <h2>External Delivery Services</h2>
+              <ul>
+                <li>Zoom Server-to-Server OAuth credentials and meeting write scope</li>
+                <li>Resend API key and a verified sender domain for email notifications</li>
+                <li>Meta WhatsApp Cloud API access token and phone number ID</li>
+                <li>An approved WhatsApp confirmation template with four body parameters</li>
+              </ul>
+              <p>Only backend environment variables are used for secrets. A missing service is shown as “not configured”; registrations are still safely saved.</p>
+            </aside>
+          </section>
         )}
 
         {![
@@ -530,11 +546,11 @@ export default function AdminDashboard() {
           'Enquiries',
           'Settings'
         ].includes(tab) && (
-          <ContentManager section={tab} />
+          <ContentManager key={tab} section={tab} onPublished={loadDashboard} />
         )}
 
         <footer className="admin-footer">
-          Mubsa Fin Institute · Complete CMS Workspace <a href="/">Return to public website</a>
+          {brandName} · Complete CMS Workspace <a href="/">Return to public website</a>
         </footer>
       </div>
     </main>
@@ -558,8 +574,8 @@ function WebinarSummary({ webinar, onEdit, onDelete }) {
       <div className="webinar-summary-actions">
         {webinar.joinUrl && <a href={webinar.joinUrl} target="_blank" rel="noreferrer">Open join link ↗</a>}
         {webinar.registrationUrl && <a href={webinar.registrationUrl} target="_blank" rel="noreferrer">Registration page ↗</a>}
-        {onEdit && <button onClick={() => onEdit(webinar)}>Edit</button>}
-        {onDelete && <button className="danger-link" onClick={() => onDelete(webinar)}>Delete</button>}
+        {onEdit && <button type="button" onClick={() => onEdit(webinar)}>Edit</button>}
+        {onDelete && <button type="button" className="danger-link" onClick={() => onDelete(webinar)}>Delete</button>}
       </div>
     </article>
   )
@@ -673,8 +689,8 @@ function SpotlightManager({ items, refresh, setNotice }) {
               <h3>{item.title}</h3>
               <p>{item.description}</p>
               <div className="webinar-summary-actions">
-                <button onClick={() => edit(item)}>Edit</button>
-                <button className="danger-link" onClick={() => remove(item)}>Delete</button>
+                <button type="button" onClick={() => edit(item)}>Edit</button>
+                <button type="button" className="danger-link" onClick={() => remove(item)}>Delete</button>
               </div>
             </article>
           )) : (

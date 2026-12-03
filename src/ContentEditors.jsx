@@ -1,4 +1,58 @@
-import { useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+
+const MAX_RAW_UPLOAD_BYTES = 5 * 1024 * 1024
+const OPTIMIZE_THRESHOLD_BYTES = 1.5 * 1024 * 1024
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function prepareImageUpload(file) {
+  const isOptimizableRaster = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
+  if (!isOptimizableRaster) {
+    if (file.size > MAX_RAW_UPLOAD_BYTES) {
+      throw new Error(`${file.name} exceeds the 5 MB upload limit.`)
+    }
+    return { filename: file.name, data: await readFileAsDataUrl(file) }
+  }
+
+  const originalDataUrl = await readFileAsDataUrl(file)
+  if (file.size <= OPTIMIZE_THRESHOLD_BYTES) {
+    return { filename: file.name, data: originalDataUrl }
+  }
+
+  // Automatically resize/compress oversized photos so uploads succeed quickly on edge storage.
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = reject
+      el.src = originalDataUrl
+    })
+    const maxDim = 1920
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(img.width * scale))
+    canvas.height = Math.max(1, Math.round(img.height * scale))
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const targetMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg'
+    const optimized = canvas.toDataURL(targetMime, 0.85)
+    const ext = targetMime === 'image/webp' ? 'webp' : 'jpg'
+    const optimizedName = file.name.replace(/\.[^/.]+$/, '') + `.${ext}`
+    return { filename: optimizedName, data: optimized }
+  } catch {
+    if (file.size > MAX_RAW_UPLOAD_BYTES) {
+      throw new Error(`${file.name} is larger than 5 MB and could not be compressed automatically.`)
+    }
+    return { filename: file.name, data: originalDataUrl }
+  }
+}
 
 export function TextField({ label, value, onChange, multiline = false, helpText, ...props }) {
   return (
@@ -14,9 +68,12 @@ export function TextField({ label, value, onChange, multiline = false, helpText,
   )
 }
 
-export function ImageField({ label, value, onChange, placeholder = 'URL or /local-path.jpg', onUpload, helpText }) {
+export function ImageField({ label, value, onChange, placeholder = 'URL or /local-path.jpg', onUpload, helpText, allowIco = false }) {
+  const inputId = useId()
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const [brokenUrl, setBrokenUrl] = useState('')
+  const imgBroken = Boolean(value) && brokenUrl === value
 
   const handleFile = async (e) => {
     const file = e.target.files?.[0]
@@ -24,77 +81,79 @@ export function ImageField({ label, value, onChange, placeholder = 'URL or /loca
     setError('')
     setUploading(true)
     try {
-      const reader = new FileReader()
-      const base64Promise = new Promise((resolve, reject) => {
-        reader.onload = () => resolve(reader.result)
-        reader.onerror = reject
-      })
-      reader.readAsDataURL(file)
-      const dataUrl = await base64Promise
-
+      const payload = await prepareImageUpload(file)
       const res = await fetch('/api/admin/upload', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: file.name, data: dataUrl })
+        body: JSON.stringify(payload)
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.message || 'Upload failed.')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.message || `Upload failed (${res.status}).`)
       onChange(data.url)
-      onUpload?.(data.item || { url: data.url, name: file.name })
+      onUpload?.(data.item || { url: data.url, name: payload.filename })
     } catch (err) {
-      setError(err.message)
+      setError(err.message || 'Upload failed.')
     } finally {
       setUploading(false)
       e.target.value = ''
     }
   }
 
+  const acceptTypes = allowIco
+    ? 'image/png,image/jpeg,image/webp,image/svg+xml,image/gif,image/x-icon,.ico'
+    : 'image/png,image/jpeg,image/webp,image/svg+xml,image/gif'
+
   return (
     <div className="admin-image-field">
-      <label>
-        {label}
+      <div className="admin-field-label">
+        <label htmlFor={inputId}>{label}</label>
         {helpText && <small className="admin-help">{helpText}</small>}
-        <div className="admin-image-input-row">
+      </div>
+      <div className="admin-image-input-row">
+        <input
+          id={inputId}
+          type="text"
+          value={value || ''}
+          onChange={e => onChange(e.target.value)}
+          placeholder={placeholder}
+        />
+        <label className="admin-upload-btn" title="Upload from your device">
+          {uploading ? 'Uploading…' : '📁 Upload Image'}
           <input
-            type="text"
-            value={value || ''}
-            onChange={e => onChange(e.target.value)}
-            placeholder={placeholder}
+            type="file"
+            accept={acceptTypes}
+            style={{ display: 'none' }}
+            onChange={handleFile}
+            disabled={uploading}
           />
-          <label className="admin-upload-btn" title="Upload from your device">
-            {uploading ? 'Uploading…' : '📁 Upload Image'}
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
-              style={{ display: 'none' }}
-              onChange={handleFile}
-              disabled={uploading}
-            />
-          </label>
-          {value && (
-            <button
-              type="button"
-              className="admin-secondary"
-              onClick={() => onChange('')}
-              title="Clear image"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-      </label>
-      {error && <small className="admin-error-text">{error}</small>}
+        </label>
+        {value && (
+          <button
+            type="button"
+            className="admin-secondary"
+            onClick={() => onChange('')}
+            title="Clear image"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      {error && <small className="admin-error-text" role="alert">{error}</small>}
       {value ? (
         <div className="admin-image-preview-card">
-          <img
-            src={value}
-            alt="Preview"
-            onError={e => { e.currentTarget.style.display = 'none'; if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'block' }}
-            onLoad={e => { e.currentTarget.style.display = 'block'; if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'none' }}
-          />
-          <div className="admin-preview-error" style={{ display: 'none' }}>
-            <span>⚠️ Image could not be loaded from this URL</span>
-          </div>
+          {!imgBroken ? (
+            <img
+              src={value}
+              alt="Preview"
+              onError={() => setBrokenUrl(value || '')}
+              onLoad={() => setBrokenUrl('')}
+            />
+          ) : (
+            <div className="admin-preview-error">
+              <span>⚠️ Image could not be loaded from this URL</span>
+            </div>
+          )}
           <span className="admin-preview-url">{value}</span>
         </div>
       ) : (
@@ -127,6 +186,26 @@ export default function ContentEditors({ section, content, field }) {
   const [expandedCourse, setExpandedCourse] = useState(0)
   const [copiedId, setCopiedId] = useState('')
   const [mediaUploading, setMediaUploading] = useState(false)
+  const [mediaItems, setMediaItems] = useState(() => content.mediaLibrary || [])
+  const [mediaError, setMediaError] = useState('')
+
+  useEffect(() => {
+    if (section !== 'Media Library') return undefined
+    let active = true
+    fetch('/api/admin/media', { credentials: 'same-origin' })
+      .then(async res => {
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.message || 'Could not load media library.')
+        if (active) {
+          setMediaItems(data.items || [])
+          setMediaError('')
+        }
+      })
+      .catch(err => {
+        if (active) setMediaError(err.message)
+      })
+    return () => { active = false }
+  }, [section])
 
   const update = (group, index, key, value) => field(group, (content[group] || []).map((entry, i) => i === index ? { ...entry, [key]: value } : entry))
   const actions = (group, index, min = 0) => <EntryActions index={index} count={(content[group] || []).length} canRemove={(content[group] || []).length > min} move={direction => field(group, shift(content[group] || [], index, direction))} remove={() => field(group, (content[group] || []).filter((_, i) => i !== index))} />
@@ -139,7 +218,6 @@ export default function ContentEditors({ section, content, field }) {
   const promises = content.promises || []
   const community = content.community || {}
   const footer = content.footer || {}
-  const mediaLibrary = content.mediaLibrary || []
 
   // BRANDING & LOGO
   if (section === 'Branding & Logo') {
@@ -164,11 +242,12 @@ export default function ContentEditors({ section, content, field }) {
           label="Browser Favicon / Icon"
           helpText="Tab icon (.svg, .png, or .ico)"
           value={brand.favicon}
+          allowIco
           onChange={val => field('brand', { ...brand, favicon: val })}
         />
         <div className="admin-form-grid">
           <TextField label="Header CTA button label" maxLength={60} value={brand.headerCtaLabel} onChange={val => field('brand', { ...brand, headerCtaLabel: val })} />
-          <TextField label="Header CTA destination URL (optional, defaults to Telegram)" maxLength={500} value={brand.headerCtaUrl} onChange={val => field('brand', { ...brand, headerCtaUrl: val })} placeholder="https://t.me/mubsafin" />
+          <TextField label="Header CTA destination URL (optional, defaults to Telegram)" maxLength={500} value={brand.headerCtaUrl} onChange={val => field('brand', { ...brand, headerCtaUrl: val })} placeholder="https://t.me/mubsafin or /webinar" />
         </div>
       </>
     )
@@ -180,7 +259,7 @@ export default function ContentEditors({ section, content, field }) {
       <>
         <p className="admin-muted">Customize the main hero banner on the homepage: kicker, headline, description, primary & secondary action buttons, and hero images.</p>
         <TextField label="Eyebrow / Kicker text" maxLength={200} value={hero.kicker} onChange={val => field('hero', { ...hero, kicker: val })} />
-        <TextField label="Hero Main Headline" multiline rows={3} required maxLength={300} value={hero.title} onChange={val => field('hero', { ...hero, title: val })} helpText="Use newlines to split the headline into multiple lines." />
+        <TextField label="Hero Main Headline" multiline rows={3} required maxLength={300} value={hero.title} onChange={val => field('hero', { ...hero, title: val })} helpText="Use newlines to split the headline — the second line is highlighted in accent green." />
         <TextField label="Hero Description Paragraph" multiline rows={4} maxLength={2000} value={hero.text} onChange={val => field('hero', { ...hero, text: val })} />
         <ImageField
           label="Homepage Hero Founder Portrait"
@@ -190,17 +269,17 @@ export default function ContentEditors({ section, content, field }) {
         />
         <ImageField
           label="Workshop & Community Learning Image"
-          helpText="Secondary hero visual used for interactive sessions and workshop showcases."
+          helpText="Displayed in the homepage market mechanics showcase section."
           value={hero.workshopImage}
           onChange={val => field('hero', { ...hero, workshopImage: val })}
         />
         <div className="admin-form-grid">
           <TextField label="Primary CTA button label" maxLength={60} value={hero.primaryCtaText} onChange={val => field('hero', { ...hero, primaryCtaText: val })} />
-          <TextField label="Primary CTA link destination" maxLength={200} value={hero.primaryCtaLink} onChange={val => field('hero', { ...hero, primaryCtaLink: val })} placeholder="/webinar" />
+          <TextField label="Primary CTA link destination" maxLength={200} value={hero.primaryCtaLink} onChange={val => field('hero', { ...hero, primaryCtaLink: val })} placeholder="/webinar or https://..." />
         </div>
         <div className="admin-form-grid">
           <TextField label="Secondary CTA button label" maxLength={60} value={hero.secondaryCtaText} onChange={val => field('hero', { ...hero, secondaryCtaText: val })} />
-          <TextField label="Secondary CTA link destination" maxLength={200} value={hero.secondaryCtaLink} onChange={val => field('hero', { ...hero, secondaryCtaLink: val })} placeholder="/courses" />
+          <TextField label="Secondary CTA link destination" maxLength={200} value={hero.secondaryCtaLink} onChange={val => field('hero', { ...hero, secondaryCtaLink: val })} placeholder="/courses or https://..." />
         </div>
         <div className="admin-form-grid">
           <TextField label="Community button text" maxLength={60} value={hero.communityCtaText} onChange={val => field('hero', { ...hero, communityCtaText: val })} />
@@ -312,7 +391,7 @@ export default function ContentEditors({ section, content, field }) {
         <TextField label="Banner Subtitle / Description" multiline rows={3} maxLength={600} value={community.text} onChange={val => field('community', { ...community, text: val })} />
         <div className="admin-form-grid">
           <TextField label="Button Label (e.g. Join our 5% CLUB)" maxLength={60} value={community.buttonLabel} onChange={val => field('community', { ...community, buttonLabel: val })} />
-          <TextField label="Custom Destination URL (optional, defaults to Telegram channel)" maxLength={500} value={community.buttonUrl} onChange={val => field('community', { ...community, buttonUrl: val })} placeholder="https://t.me/..." />
+          <TextField label="Custom Destination URL (optional, defaults to Telegram channel)" maxLength={500} value={community.buttonUrl} onChange={val => field('community', { ...community, buttonUrl: val })} placeholder="https://t.me/... or /webinar" />
         </div>
       </>
     )
@@ -324,29 +403,32 @@ export default function ContentEditors({ section, content, field }) {
       const files = Array.from(e.target.files || [])
       if (!files.length) return
       setMediaUploading(true)
+      setMediaError('')
+      const failures = []
+      const uploadedItems = []
       try {
-        const uploadedItems = []
         for (const file of files) {
-          const reader = new FileReader()
-          const base64Promise = new Promise((resolve, reject) => {
-            reader.onload = () => resolve(reader.result)
-            reader.onerror = reject
-          })
-          reader.readAsDataURL(file)
-          const dataUrl = await base64Promise
-          const res = await fetch('/api/admin/upload', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filename: file.name, data: dataUrl })
-          })
-          const data = await res.json()
-          if (res.ok && data.item) uploadedItems.push(data.item)
+          try {
+            const payload = await prepareImageUpload(file)
+            const res = await fetch('/api/admin/upload', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(data.message || `Upload failed (${res.status}).`)
+            if (data.item) uploadedItems.push(data.item)
+          } catch (err) {
+            failures.push(`${file.name}: ${err.message || 'Upload failed.'}`)
+          }
         }
         if (uploadedItems.length) {
-          field('mediaLibrary', [...uploadedItems, ...mediaLibrary].slice(0, 100))
+          setMediaItems(prev => [...uploadedItems, ...prev].slice(0, 100))
         }
-      } catch (err) {
-        alert(err.message || 'Error uploading files.')
+        if (failures.length) {
+          setMediaError(`Some uploads failed — ${failures.join(' | ')}`)
+        }
       } finally {
         setMediaUploading(false)
         e.target.value = ''
@@ -354,17 +436,33 @@ export default function ContentEditors({ section, content, field }) {
     }
 
     const copyToClipboard = (url, id) => {
-      navigator.clipboard.writeText(url)
-      setCopiedId(id)
-      setTimeout(() => setCopiedId(''), 2500)
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(url)
+          .then(() => {
+            setCopiedId(id)
+            setTimeout(() => setCopiedId(''), 2500)
+          })
+          .catch(() => setMediaError(`Copy failed. Image URL: ${url}`))
+      } else {
+        setMediaError(`Clipboard unavailable. Image URL: ${url}`)
+      }
     }
 
     const removeMediaItem = async (item) => {
       if (!window.confirm(`Remove image ${item.name || item.url}?`)) return
+      setMediaError('')
       try {
-        if (item.id) await fetch(`/api/admin/media/${item.id}`, { method: 'DELETE' })
-      } catch {}
-      field('mediaLibrary', mediaLibrary.filter(x => x.id ? x.id !== item.id : x.url !== item.url))
+        if (item.id) {
+          const res = await fetch(`/api/admin/media/${item.id}`, { method: 'DELETE', credentials: 'same-origin' })
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}))
+            throw new Error(data.message || 'Could not delete image.')
+          }
+        }
+        setMediaItems(prev => prev.filter(x => x.id ? x.id !== item.id : x.url !== item.url))
+      } catch (err) {
+        setMediaError(err.message)
+      }
     }
 
     const gallery = content.gallery || []
@@ -373,14 +471,14 @@ export default function ContentEditors({ section, content, field }) {
       <>
         <div className="admin-media-uploader">
           <h3>Upload Images to Media Library</h3>
-          <p className="admin-muted">Upload logos, banners, portraits, workshop photos, or charts. Supported formats: PNG, JPG, WEBP, SVG, GIF (up to 10 MB).</p>
+          <p className="admin-muted">Upload logos, banners, portraits, workshop photos, or icons. Supported: PNG, JPG, WEBP, SVG, GIF, ICO (up to 5 MB; larger photos auto-optimize).</p>
           <div>
             <label className="admin-upload-btn" style={{ display: 'inline-flex' }}>
               {mediaUploading ? 'Uploading files…' : '⬆️ Select Images from Device'}
               <input
                 type="file"
                 multiple
-                accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif,image/x-icon,.ico"
                 onChange={handleBatchUpload}
                 disabled={mediaUploading}
               />
@@ -388,16 +486,18 @@ export default function ContentEditors({ section, content, field }) {
           </div>
         </div>
 
+        {mediaError && <p className="admin-notice error" role="alert">{mediaError}</p>}
+
         <div className="admin-panel-head">
           <div>
             <p className="eyebrow">IMAGE REPOSITORY</p>
-            <h3>Uploaded Media Assets ({mediaLibrary.length})</h3>
+            <h3>Uploaded Media Assets ({mediaItems.length})</h3>
           </div>
         </div>
 
-        {mediaLibrary.length ? (
+        {mediaItems.length ? (
           <div className="admin-media-grid">
-            {mediaLibrary.map((item, idx) => {
+            {mediaItems.map((item, idx) => {
               const itemId = item.id || `media-${idx}`
               return (
                 <div className="admin-media-card" key={itemId}>
@@ -433,7 +533,7 @@ export default function ContentEditors({ section, content, field }) {
         )}
 
         <h3 style={{ marginTop: '36px' }}>Event & Workshop Gallery</h3>
-        <p className="admin-muted">Manage photos shown in the event and workshop gallery section.</p>
+        <p className="admin-muted">Manage photos shown in the event and workshop gallery section on the website and /events page.</p>
         {gallery.map((item, index) => (
           <fieldset className="admin-editor-entry" key={index}>
             <legend>Gallery Photo #{index + 1}: {item.title || 'Untitled'}</legend>
@@ -445,6 +545,7 @@ export default function ContentEditors({ section, content, field }) {
               label="Gallery Image"
               value={item.image}
               onChange={val => update('gallery', index, 'image', val)}
+              onUpload={uploaded => setMediaItems(prev => [uploaded, ...prev].slice(0, 100))}
             />
             {actions('gallery', index)}
           </fieldset>
@@ -459,6 +560,16 @@ export default function ContentEditors({ section, content, field }) {
   // FOOTER & LEGAL
   if (section === 'Footer & Legal') {
     const policies = content.policies || []
+    const nextPolicySlug = () => {
+      const existing = new Set(policies.map(p => p.slug))
+      for (const candidate of ['privacy-policy', 'terms-and-conditions', 'risk-disclaimer', 'refund-policy']) {
+        if (!existing.has(candidate)) return candidate
+      }
+      let n = policies.length + 1
+      while (existing.has(`policy-${n}`)) n += 1
+      return `policy-${n}`
+    }
+
     return (
       <>
         <p className="admin-muted">Customize footer description, legal disclaimers, copyright notice, and legal policy pages.</p>
@@ -467,19 +578,23 @@ export default function ContentEditors({ section, content, field }) {
         <TextField label="Copyright text (e.g. Mubsa Fin Institute. All rights reserved.)" maxLength={200} value={footer.copyright} onChange={val => field('footer', { ...footer, copyright: val })} />
 
         <h3 style={{ marginTop: '32px' }}>Policy Pages</h3>
-        <p className="admin-muted">Manage pages such as Privacy Policy, Terms & Conditions, Risk Disclaimer, and Refund Policy.</p>
+        <p className="admin-muted">Manage pages such as Privacy Policy, Terms & Conditions, Risk Disclaimer, and Refund Policy. Added pages automatically appear in the website footer.</p>
         {policies.map((item, index) => (
           <fieldset className="admin-editor-entry" key={index}>
             <legend>Policy #{index + 1}: {item.title || item.slug}</legend>
             <div className="admin-form-grid">
-              <TextField label="URL Slug (e.g. privacy-policy)" required maxLength={80} pattern="[a-z0-9-]+" value={item.slug} onChange={val => update('policies', index, 'slug', val.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
+              <TextField label="URL Slug (e.g. privacy-policy)" required maxLength={80} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={item.slug} onChange={val => update('policies', index, 'slug', val.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
               <TextField label="Page Title" required maxLength={160} value={item.title} onChange={val => update('policies', index, 'title', val)} />
             </div>
             <TextField label="Policy Body Text" multiline rows={8} maxLength={12000} value={item.body} onChange={val => update('policies', index, 'body', val)} />
             {actions('policies', index)}
           </fieldset>
         ))}
-        <button type="button" className="admin-secondary" disabled={policies.length >= 20} onClick={() => field('policies', [...policies, { slug: 'privacy-policy', title: 'Privacy Policy', body: '' }])}>
+        <button type="button" className="admin-secondary" disabled={policies.length >= 20} onClick={() => {
+          const slug = nextPolicySlug()
+          const title = slug.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+          field('policies', [...policies, { slug, title, body: '' }])
+        }}>
           Add Policy Page
         </button>
       </>
@@ -501,7 +616,7 @@ export default function ContentEditors({ section, content, field }) {
           </label>
           <label>
             Popup delay (seconds)
-            <input type="number" min="1" max="60" value={content.popupDelay} onChange={e => field('popupDelay', Number(e.target.value))} />
+            <input type="number" min="1" max="60" required value={content.popupDelay} onChange={e => field('popupDelay', Number(e.target.value))} />
           </label>
         </div>
         <TextField label="Popup headline" required maxLength={180} value={content.popupTitle} onChange={val => field('popupTitle', val)} />

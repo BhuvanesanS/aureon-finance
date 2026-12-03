@@ -2,29 +2,40 @@ import { useEffect, useState } from 'react'
 import ContentEditors from './ContentEditors'
 
 async function request(path, options = {}) {
-  const res = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json' } })
-  const data = await res.json()
-  if (!res.ok) throw Error(data.message || 'Request failed.')
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    ...options,
+    headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
+  })
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || `Request failed (${res.status}).`)
   return data
 }
 
-export default function ContentManager({ section = 'Content' }) {
+export default function ContentManager({ section = 'Content', onPublished }) {
   const [content, setContent] = useState(null)
-  const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState({ type: '', text: '' })
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
+    let active = true
     request('/api/admin/content')
-      .then(setContent)
-      .catch(e => setMessage(e.message))
-  }, [])
+      .then(result => {
+        if (active) {
+          setContent(result)
+          setNotice({ type: '', text: '' })
+        }
+      })
+      .catch(e => { if (active) setNotice({ type: 'error', text: e.message }) })
+    return () => { active = false }
+  }, [section])
 
   const field = (key, value) => setContent(c => ({ ...c, [key]: value }))
 
   async function save(e) {
     e.preventDefault()
     setBusy(true)
-    setMessage('')
+    setNotice({ type: '', text: '' })
     const groups = {
       'Branding & Logo': ['brand'],
       'Hero Section': ['hero'],
@@ -33,7 +44,7 @@ export default function ContentManager({ section = 'Content' }) {
       'Roadmap & Stages': ['stages', 'promises'],
       'Courses': ['courses'],
       'Testimonials': ['testimonials'],
-      'Media Library': ['mediaLibrary', 'gallery'],
+      'Media Library': ['gallery'],
       'Popups & Banners': ['popupEnabled', 'popupDelay', 'popupTitle', 'popupText', 'videoUrl'],
       'Community Banner': ['community'],
       'FAQs': ['faqs'],
@@ -54,9 +65,10 @@ export default function ContentManager({ section = 'Content' }) {
     try {
       const result = await request('/api/admin/content', { method: 'PUT', body: JSON.stringify(payload) })
       setContent(result)
-      setMessage('Published successfully! The website refreshes within seconds.')
+      setNotice({ type: 'success', text: 'Published successfully! The website refreshes within seconds.' })
+      onPublished?.()
     } catch (error) {
-      setMessage(error.message)
+      setNotice({ type: 'error', text: error.message })
     } finally {
       setBusy(false)
     }
@@ -70,12 +82,12 @@ export default function ContentManager({ section = 'Content' }) {
     'Roadmap & Stages': { title: 'Market DNA Learning Stages', note: 'Customize the 5 structured learning stages and feature promises.' },
     'Courses': { title: 'Course Outlines & Curriculum', note: 'Update course cards, syllabus modules, topics, descriptions, and learning focuses.' },
     'Testimonials': { title: 'Student Reviews & Ratings', note: 'Add, edit, reorder or remove student reviews and clarity star ratings displayed across the website.' },
-    'Media Library': { title: 'Image & Media Repository', note: 'Upload images from your device, copy asset URLs, and manage event gallery photos.' },
+    'Media Library': { title: 'Image & Media Repository', note: 'Upload images from your device (saved immediately to cloud storage), copy asset URLs, and manage event gallery photos.' },
     'Popups & Banners': { title: 'Welcome Popup & Video Insights', note: 'Control the registration popup delay, headline, and free insight YouTube video.' },
     'Community Banner': { title: 'Community Banner & Telegram Callout', note: 'Customize the homepage community callout and invite visitors to the 5% Club.' },
     'FAQs': { title: 'Frequently Asked Questions', note: 'Manage questions and answers. Categories automatically appear in the FAQ filter.' },
     'Contact': { title: 'Contact Information & Office Location', note: 'Update phone number, email, official website, and address.' },
-    'Footer & Legal': { title: 'Footer Details & Policy Pages', note: 'Customize footer descriptions, risk disclaimer notices, copyright, and legal policies.' },
+    'Footer & Legal': { title: 'Footer Details & Policy Pages', note: 'Customize footer descriptions, risk disclaimer notices, copyright, and legal policy pages.' },
     'Social Links': { title: 'Social Profiles & Button Labels', note: 'Update social media profile links and default button labels.' },
     'Links': { title: 'Social Links & Buttons', note: 'Manage social channels and action button labels.' },
     'Content': { title: 'Website & Popups', note: 'Manage website text, images, and content.' }
@@ -83,7 +95,7 @@ export default function ContentManager({ section = 'Content' }) {
 
   const meta = sectionMeta[section] || { title: section, note: 'Manage content displayed on the website.' }
 
-  if (!content) return <p role="status">{message || 'Loading content…'}</p>
+  if (!content) return <p role="status" className={notice.type === 'error' ? 'admin-notice error' : undefined}>{notice.text || 'Loading content…'}</p>
 
   return (
     <form className="admin-panel admin-form" onSubmit={save}>
@@ -94,32 +106,32 @@ export default function ContentManager({ section = 'Content' }) {
         </div>
       </div>
       <p className="admin-muted">{meta.note}</p>
-      
+
       <ContentEditors section={section} content={content} field={field} />
 
       <div className="admin-form-actions" style={{ marginTop: '24px' }}>
         <button className="admin-primary" disabled={busy}>
-          {busy ? 'Publishing…' : 'Publish Changes to Website'}
+          {busy ? 'Publishing…' : section === 'Media Library' ? 'Publish Gallery Changes' : 'Publish Changes to Website'}
         </button>
       </div>
-      {message && <p className={`admin-notice ${message.startsWith('Published') ? 'success' : 'error'}`} role="status">{message}</p>}
+      {notice.text && <p className={`admin-notice ${notice.type}`} role="status">{notice.text}</p>}
     </form>
   )
 }
 
 export function EnquiryManager({ bookings, refresh }) {
-  const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState({ type: '', text: '' })
   const [busy, setBusy] = useState('')
 
   async function update(id, status) {
     setBusy(id)
-    setMessage('')
+    setNotice({ type: '', text: '' })
     try {
       await request(`/api/admin/bookings/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
       await refresh()
-      setMessage('Enquiry status saved.')
+      setNotice({ type: 'success', text: 'Enquiry status saved.' })
     } catch (e) {
-      setMessage(e.message)
+      setNotice({ type: 'error', text: e.message })
     } finally {
       setBusy('')
     }
@@ -134,7 +146,7 @@ export function EnquiryManager({ bookings, refresh }) {
         </div>
         <span className="admin-count">{bookings.length}</span>
       </div>
-      {message && <p className="admin-notice success" role="status">{message}</p>}
+      {notice.text && <p className={`admin-notice ${notice.type}`} role="status">{notice.text}</p>}
       {!bookings.length ? (
         <div className="admin-empty">
           <strong>No enquiries yet</strong>
