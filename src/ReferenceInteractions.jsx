@@ -49,7 +49,7 @@ export function SocialDock({ links = [], telegramUrl, whatsappUrl }) {
   )
 }
 
-export function WhatsAppPanel({ url }) {
+export function WhatsAppPanel({ url, brandName = 'Mubsa Fin Institute' }) {
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState('')
   const trigger = useRef(null)
@@ -63,9 +63,9 @@ export function WhatsAppPanel({ url }) {
     window.open(whatsappDestination(url, message), '_blank', 'noopener,noreferrer')
   }
   return <>
-    {open && <section className="m-chat" role="dialog" aria-label="Chat with Mubsa on WhatsApp" onKeyDown={e => { if (e.key === 'Escape') close() }}>
-      <header><span className="m-chat-avatar"><FaWhatsapp aria-hidden="true" /></span><div><strong>Mubsa Fin Institute</strong><small>Chat on WhatsApp</small></div><button onClick={close} aria-label="Close WhatsApp chat"><FaXmark /></button></header>
-      <div className="m-chat-body"><p>Hi!<br />How can we help you?</p><span>Mubsa Fin Institute</span></div>
+    {open && <section className="m-chat" role="dialog" aria-label={`Chat with ${brandName} on WhatsApp`} onKeyDown={e => { if (e.key === 'Escape') close() }}>
+      <header><span className="m-chat-avatar"><FaWhatsapp aria-hidden="true" /></span><div><strong>{brandName}</strong><small>Chat on WhatsApp</small></div><button onClick={close} aria-label="Close WhatsApp chat"><FaXmark /></button></header>
+      <div className="m-chat-body"><p>Hi!<br />How can we help you?</p><span>{brandName}</span></div>
       <form className="m-chat-compose" onSubmit={submit}><label className="m-chat-label" htmlFor="whatsapp-message">Your message</label><input ref={field} id="whatsapp-message" value={message} onChange={e => setMessage(e.target.value)} maxLength={2000} placeholder="Enter your message…" autoComplete="off" /><button className="m-chat-send" type="submit" disabled={!message.trim()} aria-label="Continue on WhatsApp" title="Continue on WhatsApp"><FaPaperPlane aria-hidden="true" /></button></form>
     </section>}
     <button ref={trigger} className="m-whatsapp" onClick={() => open ? close() : setOpen(true)} aria-label={open ? 'Close WhatsApp chat' : 'Chat on WhatsApp'} aria-expanded={open}>{open ? <FaXmark /> : <FaWhatsapp />}</button>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
   FaWhatsapp,
   FaTelegram,
@@ -8,6 +8,7 @@ import {
   FaLinkedinIn,
   FaXTwitter,
   FaThreads,
+  FaLink,
   FaSun,
   FaMoon,
   FaBars,
@@ -22,7 +23,7 @@ import AdminDashboard from './AdminDashboard'
 import { defaultContent as defaults } from './siteDefaults'
 import './experience.css'
 import { AnnouncementTicker, WebinarPanel } from './WebinarExperience'
-import { SocialDock, BackToTop } from './ReferenceInteractions'
+import { SocialDock, BackToTop, WhatsAppPanel } from './ReferenceInteractions'
 import TestimonialsShowcase from './TestimonialsShowcase'
 import './reference-refinements.css'
 import './motion.css'
@@ -44,15 +45,40 @@ const indianStatesAndUTs = [
   'Dubai', 'UAE', 'Other'
 ]
 
-const socialNetworks = [
-  { label: 'Telegram', url: 'https://t.me/mubsafin', icon: FaTelegram },
-  { label: 'Instagram', url: 'https://www.instagram.com/grow.with.mubsa/', icon: FaInstagram },
-  { label: 'YouTube', url: 'https://www.youtube.com/@GrowWithGroups', icon: FaYoutube },
-  { label: 'LinkedIn', url: 'https://linkedin.com/company/mubsafin', icon: FaLinkedinIn },
-  { label: 'Facebook', url: 'https://www.facebook.com/profile.php?id=61596730557828', icon: FaFacebookF },
-  { label: 'Threads', url: 'https://www.threads.com/@grow.with.mubsa', icon: FaThreads },
-  { label: 'X', url: 'https://x.com/mubsafin', icon: FaXTwitter }
-]
+const socialIconMap = {
+  telegram: FaTelegram,
+  instagram: FaInstagram,
+  youtube: FaYoutube,
+  linkedin: FaLinkedinIn,
+  facebook: FaFacebookF,
+  threads: FaThreads,
+  x: FaXTwitter,
+  twitter: FaXTwitter,
+  whatsapp: FaWhatsapp,
+}
+
+function getSocialIcon(label = '') {
+  const normalized = label.trim().toLowerCase()
+  const key = Object.keys(socialIconMap).find(network => normalized === network || normalized.includes(network))
+  return socialIconMap[key] || FaLink
+}
+
+function youtubeEmbedUrl(rawUrl) {
+  if (!rawUrl) return ''
+  try {
+    const parsed = new URL(rawUrl)
+    let id = ''
+    if (parsed.hostname === 'youtu.be') {
+      id = parsed.pathname.slice(1).split('/')[0]
+    } else if (parsed.hostname.includes('youtube.com')) {
+      if (parsed.pathname === '/watch') id = parsed.searchParams.get('v') || ''
+      else if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) id = parsed.pathname.split('/')[2] || ''
+    }
+    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : ''
+  } catch {
+    return ''
+  }
+}
 
 export function Modal({ title, close, children, wide = false }) {
   const ref = useRef(null)
@@ -95,26 +121,41 @@ export function Modal({ title, close, children, wide = false }) {
 
 function SocialIcons({ links = [] }) {
   const { telegramUrl } = useContext(SiteContext)
-  const items = socialNetworks.map(net => {
-    if (net.label === 'Telegram' && telegramUrl) return { ...net, url: telegramUrl }
-    const custom = links.find(l => l.label?.toLowerCase() === net.label.toLowerCase())
-    return custom ? { ...net, url: custom.url } : net
-  })
+  const seen = new Set()
+  const items = links
+    .map(link => {
+      if (link.label?.trim().toLowerCase() === 'telegram' && telegramUrl) {
+        return { ...link, url: telegramUrl }
+      }
+      return link
+    })
+    .filter(({ label, url }) => {
+      const key = label?.trim().toLowerCase()
+      if (!key || !url || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+
+  if (!items.length) return null
+
   return (
     <div className="m-social-icon-row" aria-label="Social media channels">
-      {items.map(({ label, url, icon: Icon }) => (
-        <a
-          key={label}
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="m-social-icon-btn"
-          aria-label={label}
-          title={label}
-        >
-          <Icon aria-hidden="true" />
-        </a>
-      ))}
+      {items.map(({ label, url }) => {
+        const Icon = getSocialIcon(label)
+        return (
+          <a
+            key={`${label}-${url}`}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="m-social-icon-btn"
+            aria-label={label}
+            title={label}
+          >
+            <Icon aria-hidden="true" />
+          </a>
+        )
+      })}
     </div>
   )
 }
@@ -129,7 +170,7 @@ function Heading({ eyebrow, title, text }) {
   )
 }
 
-function WebinarRegistrationForm({ webinar, onSuccess }) {
+function WebinarRegistrationForm({ webinar, onClose }) {
   const [status, setStatus] = useState({})
   async function submit(e) {
     e.preventDefault()
@@ -137,6 +178,7 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
     setStatus({ busy: true })
     try {
       const isLiveWebinar = Boolean(webinar?.id)
+      const consent = values.consent === 'on'
       const body = isLiveWebinar
         ? {
             name: values.fullName,
@@ -145,7 +187,7 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
             state: values.state,
             profession: values.profession,
             webinarId: webinar.id,
-            consent: true
+            consent
           }
         : {
             fullName: values.fullName,
@@ -157,7 +199,7 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
             kind: 'webinar-interest',
             course: 'Basic Course',
             message: `State / UT: ${values.state}\nProfession: ${values.profession}\nWebinar Registration`,
-            consent: true
+            consent
           }
 
       const response = await fetch(isLiveWebinar ? '/api/webinar-registrations' : '/api/booking-requests', {
@@ -165,13 +207,12 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        setStatus({ error: data.message, errors: data.errors || {} })
+        setStatus({ error: data.message || 'Unable to complete registration. Please check your details.', errors: data.errors || {} })
         return
       }
-      setStatus({ success: true, reference: data.reference })
-      onSuccess?.()
+      setStatus({ success: true, reference: data.reference, message: data.message })
     } catch {
       setStatus({ error: 'We could not connect. Your details are still here. Please retry or contact us by phone.' })
     }
@@ -181,11 +222,18 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
     return (
       <div className="m-success" role="status">
         <h3>You’re registered.</h3>
-        <p>Keep this reference. Contact the team if you need joining details.</p>
+        <p>{status.message || 'Keep this reference. Contact the team if you need joining details.'}</p>
         <strong>{status.reference}</strong>
-        <button className="m-btn secondary" onClick={() => setStatus({})}>
-          Register another person
-        </button>
+        <div className="m-actions" style={{ marginBottom: 0 }}>
+          {onClose && (
+            <button type="button" className="m-btn" onClick={onClose}>
+              Done
+            </button>
+          )}
+          <button type="button" className="m-btn secondary" onClick={() => setStatus({})}>
+            Register another person
+          </button>
+        </div>
       </div>
     )
   }
@@ -209,7 +257,7 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
 
       <label>
         WhatsApp
-        <input name="phone" autoComplete="tel" type="tel" placeholder="Include country code, e.g. +91 99999 99999" minLength="7" maxLength="30" required />
+        <input name="phone" autoComplete="tel" type="tel" placeholder="Include country code, e.g. +91 99999 99999" minLength={webinar?.id ? 10 : 7} maxLength="30" required />
         {error('phone')}
       </label>
 
@@ -251,10 +299,16 @@ function WebinarRegistrationForm({ webinar, onSuccess }) {
   )
 }
 
-function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
+function CourseGuidanceForm({ initialCourse = '', onClose }) {
   const { content } = useContext(SiteContext) || {}
   const coursesList = content?.courses || []
+  const brandName = content?.brand?.shortName || content?.brand?.name || 'Mubsa Fin Institute'
+  const [selectedCourse, setSelectedCourse] = useState('')
   const [status, setStatus] = useState({})
+  const validOptions = new Set([...coursesList.map(c => c.name), 'Not Sure – Need Course Guidance'])
+  const fallbackCourse = initialCourse && validOptions.has(initialCourse) ? initialCourse : (coursesList[0]?.name || 'Basic Course')
+  const currentCourse = selectedCourse && validOptions.has(selectedCourse) ? selectedCourse : fallbackCourse
+
   async function submit(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
@@ -265,22 +319,21 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
         fullName: values.fullName,
         email: values.email,
         phone: values.phone,
-        course: values.course || (coursesList[0]?.name || 'Basic Course'),
+        course: values.course || currentCourse,
         message: messageBody,
-        consent: true
+        consent: values.consent === 'on'
       }
       const response = await fetch('/api/booking-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        setStatus({ error: data.message, errors: data.errors || {} })
+        setStatus({ error: data.message || 'Unable to submit your request. Please verify your details.', errors: data.errors || {} })
         return
       }
       setStatus({ success: true, reference: data.reference })
-      onSuccess?.()
     } catch {
       setStatus({ error: 'We could not connect. Your details are still here. Please retry or contact us by phone.' })
     }
@@ -290,11 +343,18 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
     return (
       <div className="m-success" role="status">
         <h3>Your guidance request is received.</h3>
-        <p>Our support team will typically respond within 24 hours during business days.</p>
+        <p>Our support team typically responds within 24 hours during business days.</p>
         <strong>{status.reference}</strong>
-        <button className="m-btn secondary" onClick={() => setStatus({})}>
-          Submit another request
-        </button>
+        <div className="m-actions" style={{ marginBottom: 0 }}>
+          {onClose && (
+            <button type="button" className="m-btn" onClick={onClose}>
+              Done
+            </button>
+          )}
+          <button type="button" className="m-btn secondary" onClick={() => setStatus({})}>
+            Submit another request
+          </button>
+        </div>
       </div>
     )
   }
@@ -306,7 +366,7 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
       <div style={{ marginBottom: '24px' }}>
         <h2 style={{ fontSize: '24px', marginBottom: '8px' }}>Request course guidance</h2>
         <p style={{ margin: 0, fontSize: '14px', color: 'var(--m-muted)' }}>
-          Share a few details and Mubsa Fin Institute will follow up with you.
+          Share a few details and {brandName} will follow up with you.
         </p>
       </div>
 
@@ -343,7 +403,7 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
 
           <label>
             5. Course of Interest
-            <select name="course" defaultValue={initialCourse || (coursesList[0]?.name || 'Basic Course')} required>
+            <select name="course" value={currentCourse} onChange={e => setSelectedCourse(e.target.value)} required>
               {coursesList.map(c => (
                 <option key={c.slug || c.name} value={c.name}>{c.name}</option>
               ))}
@@ -374,7 +434,7 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
 
         <label className="m-consent">
           <input type="checkbox" required name="consent" />
-          I agree that Mubsa Fin Institute may contact me about this request.
+          I agree that {brandName} may contact me about this request.
         </label>
 
         {status.error && <div className="m-error" role="alert">{status.error}</div>}
@@ -394,7 +454,12 @@ function CourseGuidanceForm({ initialCourse = '', onSuccess }) {
 function ContactForm() {
   const { content } = useContext(SiteContext) || {}
   const coursesList = content?.courses || []
+  const brandName = content?.brand?.shortName || content?.brand?.name || 'Mubsa Fin Institute'
+  const [selectedCourse, setSelectedCourse] = useState('')
   const [status, setStatus] = useState({})
+  const validOptions = new Set([...coursesList.map(c => c.name), 'Not Sure – Need Course Guidance', 'Other'])
+  const currentCourse = selectedCourse && validOptions.has(selectedCourse) ? selectedCourse : (coursesList[0]?.name || 'Basic Course')
+
   async function submit(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
@@ -404,18 +469,18 @@ function ContactForm() {
         fullName: values.fullName,
         email: values.email,
         phone: values.phone,
-        course: values.course || (coursesList[0]?.name || 'Basic Course'),
+        course: values.course || currentCourse,
         message: values.message || '',
-        consent: true
+        consent: values.consent === 'on'
       }
       const response = await fetch('/api/booking-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        setStatus({ error: data.message, errors: data.errors || {} })
+        setStatus({ error: data.message || 'Unable to send enquiry. Please verify your details.', errors: data.errors || {} })
         return
       }
       setStatus({ success: true, reference: data.reference })
@@ -430,7 +495,7 @@ function ContactForm() {
         <h3>Your enquiry is saved.</h3>
         <p>The team will contact you using the details you provided.</p>
         <strong>{status.reference}</strong>
-        <button className="m-btn secondary" onClick={() => setStatus({})}>
+        <button type="button" className="m-btn secondary" onClick={() => setStatus({})}>
           Send another enquiry
         </button>
       </div>
@@ -460,7 +525,7 @@ function ContactForm() {
       </label>
       <label>
         Course of interest
-        <select name="course" defaultValue={coursesList[0]?.name || 'Basic Course'}>
+        <select name="course" value={currentCourse} onChange={e => setSelectedCourse(e.target.value)}>
           {coursesList.map(c => (
             <option key={c.slug || c.name} value={c.name}>{c.name}</option>
           ))}
@@ -475,7 +540,7 @@ function ContactForm() {
       </label>
       <label className="m-consent">
         <input type="checkbox" required name="consent" />
-        I agree that Mubsa Fin Institute may contact me about this enquiry.
+        I agree that {brandName} may contact me about this enquiry.
       </label>
       {status.error && <div className="m-error" role="alert">{status.error}</div>}
       <button className="m-btn" disabled={status.busy}>
@@ -487,22 +552,68 @@ function ContactForm() {
 
 function FAQ({ full = false }) {
   const { content } = useContext(SiteContext)
-  const questions = content.faqs
+  const questions = content.faqs || []
   const [expanded, setExpanded] = useState(full)
-  const displayed = full || expanded ? questions : questions.slice(0, 4)
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('All')
+
+  const categories = ['All', ...Array.from(new Set(questions.map(q => q.category).filter(Boolean)))]
+  const activeCategory = categories.includes(category) ? category : 'All'
+  const filtered = questions.filter(faq => {
+    const matchesCat = activeCategory === 'All' || faq.category === activeCategory
+    const needle = query.trim().toLowerCase()
+    const matchesQuery = !needle || faq.question.toLowerCase().includes(needle) || faq.answer.toLowerCase().includes(needle) || (faq.category || '').toLowerCase().includes(needle)
+    return matchesCat && matchesQuery
+  })
+
+  const showAll = full || expanded || Boolean(query.trim()) || activeCategory !== 'All'
+  const displayed = showAll ? filtered : filtered.slice(0, 4)
 
   return (
     <section className="m-section" id="faq">
       <Heading eyebrow="HELP CENTER" title="Frequently asked questions" text="A little clarity before your next step." />
       <div className="m-faq">
-        {displayed.map((faq, i) => (
-          <details key={faq.question} open={i === 0}>
-            <summary>{faq.question}</summary>
-            <p>{faq.answer}</p>
-          </details>
-        ))}
-        {!full && questions.length > 4 && (
-          <button className="m-text" onClick={() => setExpanded(!expanded)} style={{ marginTop: '20px' }}>
+        {(full || questions.length > 4) && (
+          <>
+            <label className="m-search">
+              Search questions
+              <input
+                type="search"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search by topic, course, or keyword…"
+              />
+            </label>
+            {categories.length > 2 && (
+              <div className="m-chips" role="group" aria-label="Filter FAQ by category">
+                {categories.map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={activeCategory === cat}
+                    onClick={() => setCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {displayed.length ? (
+          displayed.map((faq, i) => (
+            <details key={`${faq.question}-${i}`} open={i === 0}>
+              <summary>{faq.question}</summary>
+              <p>{faq.answer}</p>
+            </details>
+          ))
+        ) : (
+          <p className="m-empty">No matching questions found. Try clearing your filter or send us an enquiry.</p>
+        )}
+
+        {!full && !query.trim() && activeCategory === 'All' && filtered.length > 4 && (
+          <button type="button" className="m-text" onClick={() => setExpanded(!expanded)} style={{ marginTop: '20px' }}>
             {expanded ? 'Show fewer' : 'View more answers'} <FaArrowRight />
           </button>
         )}
@@ -511,9 +622,61 @@ function FAQ({ full = false }) {
   )
 }
 
+function EventGallery({ items = [], openLightbox }) {
+  const [city, setCity] = useState('All')
+  if (!items.length) return null
+  const cities = ['All', ...Array.from(new Set(items.map(item => item.city).filter(Boolean)))]
+  const activeCity = cities.includes(city) ? city : 'All'
+  const visible = activeCity === 'All' ? items : items.filter(item => item.city === activeCity)
+
+  return (
+    <section className="m-section m-tone" id="gallery">
+      <Heading
+        eyebrow="EVENTS & WORKSHOPS"
+        title="Inside our learning sessions"
+        text="Snapshots from workshops, seminars, and community learning sessions."
+      />
+      {cities.length > 2 && (
+        <div className="m-chips" role="group" aria-label="Filter gallery by location">
+          {cities.map(entry => (
+            <button
+              key={entry}
+              type="button"
+              aria-pressed={activeCity === entry}
+              onClick={() => setCity(entry)}
+            >
+              {entry}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="m-gallery">
+        {visible.map((item, idx) => (
+          <button
+            key={`${item.image}-${idx}`}
+            type="button"
+            onClick={() => openLightbox(item)}
+            aria-label={`View ${item.title || 'event photo'}`}
+          >
+            <img src={item.image} alt={item.title || 'Workshop photo'} loading="lazy" />
+            {(item.title || item.city) && (
+              <span>
+                {item.title || 'Learning session'}
+                {item.city && <small>{item.city}</small>}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function Contact() {
   const { content, whatsappUrl } = useContext(SiteContext)
   const { location, email, phone, website, title, description } = content.contact
+  const brandName = content.brand?.shortName || content.brand?.name || 'Mubsa Fin Institute'
+  const safePhone = phone || ''
   const siteUrl = website?.startsWith('http') ? website : `https://${website || 'mubsafin.com'}`
   const displayWebsite = website || 'mubsafin.com'
   return (
@@ -521,7 +684,7 @@ function Contact() {
       <div>
         <p className="m-kicker">Connect with us</p>
         <h2>{title || 'Have a question about the courses or other queries?'}</h2>
-        <p>{description || 'Contact Mubsa Fin Institute'}</p>
+        <p>{description || `Contact ${brandName}`}</p>
         <dl>
           <dt>BASED IN</dt>
           <dd>{location}</dd>
@@ -530,7 +693,7 @@ function Contact() {
           <dt>WEBSITE</dt>
           <dd><a href={siteUrl} target="_blank" rel="noreferrer">{displayWebsite}</a></dd>
           <dt>CALL US</dt>
-          <dd><a href={`tel:${phone.replace(/[^+0-9]/g, '')}`}>{phone}</a></dd>
+          <dd><a href={`tel:${safePhone.replace(/[^+0-9]/g, '')}`}>{safePhone}</a></dd>
         </dl>
         {whatsappUrl && (
           <p style={{ marginTop: '20px' }}>
@@ -565,6 +728,7 @@ function MarketDnaCoursePage({ courses, go }) {
   const mentorImg = content?.about?.founderMentorImage || founder
   const mentorName = content?.about?.founderName || 'Mubarak Ahmad'
   const mentorRole = content?.about?.founderRole || 'Founder & Academic Director'
+  const firstCourseName = courses[0]?.name || 'Basic Course'
 
   return <div className="m-dna-course-page">
     <section className="m-dna-course-hero">
@@ -573,21 +737,21 @@ function MarketDnaCoursePage({ courses, go }) {
         <h1>Your first step on <span>Market DNA</span></h1>
         <p>A structured, practical programme to help you understand financial markets, build the right skills, and develop a disciplined, informed approach to learning.</p>
         <div className="m-dna-course-actions">
-          <button className="m-btn" onClick={() => go('/enquire?course=Basic%20Course')}>Explore the programme <FaArrowRight aria-hidden="true" /></button>
+          <button className="m-btn" onClick={() => go(`/enquire?course=${encodeURIComponent(firstCourseName)}`)}>Explore the programme <FaArrowRight aria-hidden="true" /></button>
           <button className="m-text" onClick={() => document.getElementById('market-dna-path')?.scrollIntoView({ behavior: 'smooth' })}>View the learning path</button>
         </div>
         <div className="m-dna-course-promises">
           {promises.map((p, idx) => {
             const icons = [FaCompass, FaChartLine, FaClock]
             const Icon = icons[idx % icons.length]
-            return <span key={idx}><Icon aria-hidden="true" />{p.title}</span>
+            return <span key={`${p.title}-${idx}`}><Icon aria-hidden="true" />{p.title}</span>
           })}
         </div>
       </div>
       <figure className="m-dna-course-mentor"><img src={mentorImg} alt={mentorName} /><figcaption><span>Your mentor</span><strong>{mentorName}</strong><small>{mentorRole}</small></figcaption></figure>
     </section>
     <section className="m-dna-roadmap" aria-label="Market DNA learning stages">
-      {stages.map(([number, title, text], index) => <div className="m-dna-stage" key={number}><span>{number}</span><strong>{title}</strong><small>{text}</small>{index < stages.length - 1 && <i aria-hidden="true" />}</div>)}
+      {stages.map(([number, title, text], index) => <div className="m-dna-stage" key={`${number}-${index}`}><span>{number}</span><strong>{title}</strong><small>{text}</small>{index < stages.length - 1 && <i aria-hidden="true" />}</div>)}
     </section>
     <section className="m-dna-curriculum" id="market-dna-path">
       <div className="m-dna-section-intro"><div><p className="m-kicker">PROGRAMME SYLLABUS</p><h2>A complete, beginner-friendly learning path.</h2></div><p>Choose the level that fits your current knowledge. Each course makes the next learning step clear.</p></div>
@@ -601,6 +765,7 @@ function MarketDnaCoursePage({ courses, go }) {
 
 export default function MubsaExperience() {
   const [path, setPath] = useState(window.location.pathname)
+  const [search, setSearch] = useState(window.location.search)
   const [anchor, setAnchor] = useState(window.location.hash)
   const [menu, setMenu] = useState(false)
   const [theme, setTheme] = useState(() => {
@@ -610,7 +775,7 @@ export default function MubsaExperience() {
       return 'dark'
     }
   })
-  const [data, setData] = useState({ content: defaults, slides: [] })
+  const [data, setData] = useState({ content: defaults, slides: [], webinars: [] })
   const [loaded, setLoaded] = useState(false)
   const [offline, setOffline] = useState(false)
   const [modal, setModal] = useState(null)
@@ -619,31 +784,70 @@ export default function MubsaExperience() {
 
   usePageMotion(path)
   const content = { ...defaults, ...data.content }
-  const courses = content.courses
-  const { phone, email } = content.contact
-  const whatsappUrl = data.whatsappUrl || `https://wa.me/${phone.replace(/\D/g, '')}`
+  const courses = content.courses || defaults.courses
+  const brandName = content.brand?.shortName || content.brand?.name || 'Mubsa Fin Institute'
+  const { phone = '', email = '' } = content.contact || defaults.contact
+  const whatsappUrl = data.whatsappUrl || (phone ? `https://wa.me/${phone.replace(/\D/g, '')}` : '')
   const telegramUrl = data.telegramUrl || 'https://t.me/mubsafin'
+  const isAdminRoute = path === '/admin' || path === '/login'
 
-  const go = (url) => {
-    window.history.pushState({}, '', url)
-    setPath(url.split('#')[0] || '/')
-    setAnchor(window.location.hash)
+  const go = useCallback((url) => {
+    if (!url) return
+    if (/^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+      setMenu(false)
+      return
+    }
+    const parsed = new URL(url, window.location.origin)
+    if (parsed.origin !== window.location.origin) {
+      window.open(parsed.href, '_blank', 'noopener,noreferrer')
+      setMenu(false)
+      return
+    }
+    window.history.pushState({}, '', `${parsed.pathname}${parsed.search}${parsed.hash}`)
+    setPath(parsed.pathname || '/')
+    setSearch(parsed.search || '')
+    setAnchor(parsed.hash || '')
     setMenu(false)
-    if (url.includes('#')) {
-      setTimeout(() => document.getElementById(url.split('#')[1])?.scrollIntoView(), 0)
+    if (parsed.hash) {
+      setTimeout(() => document.getElementById(parsed.hash.slice(1))?.scrollIntoView(), 0)
     } else {
       window.scrollTo(0, 0)
     }
+  }, [])
+
+  const openActionUrl = (url, fallback) => {
+    if (!url) {
+      fallback()
+      return
+    }
+    if (url.startsWith('/')) go(url)
+    else window.open(url, '_blank', 'noopener,noreferrer')
   }
 
   const openTelegram = () => {
     window.open(telegramUrl, '_blank', 'noopener,noreferrer')
   }
 
+  const refreshSiteContent = useCallback(async () => {
+    try {
+      const res = await fetch('/api/site-content')
+      if (!res.ok) throw Error()
+      const result = await res.json()
+      setData(result)
+      setOffline(false)
+    } catch {
+      setOffline(true)
+    } finally {
+      setLoaded(true)
+    }
+  }, [])
+
   useEffect(() => {
     const pop = () => {
-      setPath(location.pathname)
-      setAnchor(location.hash)
+      setPath(window.location.pathname)
+      setSearch(window.location.search)
+      setAnchor(window.location.hash)
       setMenu(false)
     }
     window.addEventListener('popstate', pop)
@@ -679,6 +883,7 @@ export default function MubsaExperience() {
       '/about': 'About',
       '/founder': 'Founder',
       '/courses': 'Courses',
+      '/events': 'Events & Workshops',
       '/enquire': 'Course Guidance',
       '/testimonials': 'Voices of Mubsa Family',
       '/faq': 'FAQs',
@@ -694,6 +899,18 @@ export default function MubsaExperience() {
   }, [path, courses, content.brand?.name, content.brand?.tagline])
 
   useEffect(() => {
+    const iconHref = content.brand?.favicon
+    if (!iconHref) return
+    let link = document.querySelector('link[rel="icon"]')
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+    link.href = iconHref
+  }, [content.brand?.favicon])
+
+  useEffect(() => {
     if (anchor) requestAnimationFrame(() => document.getElementById(anchor.slice(1))?.scrollIntoView())
   }, [path, anchor])
 
@@ -705,30 +922,41 @@ export default function MubsaExperience() {
   }, [theme])
 
   useEffect(() => {
-    if (path === '/admin') return
+    if (isAdminRoute) return undefined
     let active = true
-    const refresh = async () => {
-      try {
-        const res = await fetch('/api/site-content')
-        if (!res.ok) throw Error()
-        const result = await res.json()
-        if (active) {
-          setData(result)
-          setOffline(false)
-        }
-      } catch {
-        if (active) setOffline(true)
-      } finally {
-        if (active) setLoaded(true)
-      }
+    const poll = () => {
+      fetch('/api/site-content')
+        .then(res => {
+          if (!res.ok) throw Error()
+          return res.json()
+        })
+        .then(result => {
+          if (active) {
+            setData(result)
+            setOffline(false)
+          }
+        })
+        .catch(() => {
+          if (active) setOffline(true)
+        })
+        .finally(() => {
+          if (active) setLoaded(true)
+        })
     }
-    refresh()
-    const timer = setInterval(refresh, 30000)
+    poll()
+    const timer = setInterval(() => {
+      if (!document.hidden) poll()
+    }, 30000)
+    const onVisible = () => {
+      if (!document.hidden) poll()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [path])
+  }, [isAdminRoute])
 
   useEffect(() => {
     if (!loaded || path !== '/' || seen.current || modal || !content.popupEnabled) return
@@ -761,13 +989,36 @@ export default function MubsaExperience() {
     setModal(value)
   }
 
-  if (path === '/admin' || path === '/login') return <AdminDashboard />
+  if (isAdminRoute) return <AdminDashboard />
 
   const webinar = data.webinar
+  const upcomingWebinars = data.webinars || (webinar ? [webinar] : [])
   const routeCourse = courses.find(c => path === `/courses/${c.slug}`)
   const isHome = path === '/'
   const policySlug = path.startsWith('/policies/') ? path.split('/').pop() : ''
-  const policy = content.policies.find(x => x.slug === policySlug)
+  const policy = (content.policies || []).find(x => x.slug === policySlug)
+  const embedVideoSrc = youtubeEmbedUrl(content.videoUrl)
+
+  const defaultPolicySlugs = ['risk-disclaimer', 'terms-and-conditions', 'privacy-policy', 'refund-policy']
+  const footerPolicies = [
+    ...defaultPolicySlugs.map(slug => {
+      const custom = (content.policies || []).find(p => p.slug === slug)
+      return { slug, label: custom?.title || slug.replaceAll('-', ' ') }
+    }),
+    ...(content.policies || [])
+      .filter(p => p.slug && !defaultPolicySlugs.includes(p.slug))
+      .map(p => ({ slug: p.slug, label: p.title || p.slug.replaceAll('-', ' ') }))
+  ]
+
+  const heroTitleLines = (content.hero?.title || "Don't just follow the market.\nLearn to read it.").split('\n')
+
+  const handleWebinarRegister = (targetWebinar = webinar) => {
+    if (targetWebinar?.registrationUrl) {
+      window.open(targetWebinar.registrationUrl, '_blank', 'noopener,noreferrer')
+    } else {
+      open({ type: 'webinar', webinar: targetWebinar })
+    }
+  }
 
   const navLink = (label, href) => (
     <a
@@ -803,7 +1054,7 @@ export default function MubsaExperience() {
                 }}
               >
                 <img
-                  src={content.brand?.logo || "/mubsa-logo.jpg"}
+                  src={content.brand?.logo || '/mubsa-logo.jpg'}
                   alt={`${content.brand?.name || 'Mubsa Fin Institute°'} — ${content.brand?.tagline || 'We Grow Together'}`}
                   className="m-brand-img"
                 />
@@ -832,7 +1083,7 @@ export default function MubsaExperience() {
                 {navLink('FAQs', '/faq')}
                 {navLink('Contact', '/contact')}
                 <div className="m-mobile-links">
-                  <button className="m-btn small" onClick={() => content.brand?.headerCtaUrl ? window.open(content.brand.headerCtaUrl, '_blank', 'noopener,noreferrer') : openTelegram()}>
+                  <button className="m-btn small" onClick={() => openActionUrl(content.brand?.headerCtaUrl, openTelegram)}>
                     {content.brand?.headerCtaLabel || 'MUBSA MAGIC'} <FaArrowRight />
                   </button>
                 </div>
@@ -846,7 +1097,7 @@ export default function MubsaExperience() {
                 >
                   {theme === 'dark' ? <FaSun /> : <FaMoon />}
                 </button>
-                <button className="m-btn small" onClick={() => content.brand?.headerCtaUrl ? window.open(content.brand.headerCtaUrl, '_blank', 'noopener,noreferrer') : openTelegram()}>
+                <button className="m-btn small" onClick={() => openActionUrl(content.brand?.headerCtaUrl, openTelegram)}>
                   {content.brand?.headerCtaLabel || 'MUBSA MAGIC'} <FaArrowRight />
                 </button>
               </div>
@@ -861,7 +1112,6 @@ export default function MubsaExperience() {
             <AnnouncementTicker
               webinar={webinar}
               telegramUrl={telegramUrl}
-              community={openTelegram}
               register={() => go('/webinar')}
               slides={data.slides || []}
               content={content}
@@ -874,7 +1124,9 @@ export default function MubsaExperience() {
             <WebinarLanding
               webinar={webinar}
               content={content}
-              register={() => open({ type: 'webinar' })}
+              go={go}
+              onExpired={refreshSiteContent}
+              register={() => handleWebinarRegister(webinar)}
             />
           )}
 
@@ -884,17 +1136,20 @@ export default function MubsaExperience() {
               {/* Hero Banner */}
               <section className="m-hero">
                 <div className="m-hero-copy">
-                  <p className="m-kicker">{content.hero?.kicker || 'MARKET INTELLIGENCE · STRATEGIC ANALYSIS · RISK DISCIPLINE'}</p>
+                  <p className="m-kicker">{content.hero?.kicker || content.brand?.descriptor || 'MARKET INTELLIGENCE · STRATEGIC ANALYSIS · RISK DISCIPLINE'}</p>
                   <h1 style={{ whiteSpace: 'pre-line' }}>
-                    {content.hero?.title || (
+                    {heroTitleLines.length > 1 ? (
                       <>
-                        Don't just follow the market.<br />
-                        <em>Learn to read it.</em>
+                        {heroTitleLines[0]}
+                        <br />
+                        <em>{heroTitleLines.slice(1).join('\n')}</em>
                       </>
+                    ) : (
+                      heroTitleLines[0]
                     )}
                   </h1>
                   <p>
-                    {content.hero?.text || 'At Mubsa Fin Institute, we provide structured market education, practical chart analysis, and focused learning in trading strategies, risk management and learn to approach every trade with a clear strategy and disciplined mind set.'}
+                    {content.hero?.text || `At ${brandName}, we provide structured market education, practical chart analysis, and focused learning in trading strategies, risk management and learn to approach every trade with a clear strategy and disciplined mind set.`}
                   </p>
                   <div className="m-actions m-hero-actions">
                     <button className="m-btn" onClick={() => go(content.hero?.primaryCtaLink || '/webinar')}>
@@ -936,19 +1191,46 @@ export default function MubsaExperience() {
 
               {/* Learn the language of market */}
               <section className="m-section" id="about-intro">
-                <div style={{ maxWidth: '840px' }}>
-                  <p className="m-kicker">LEARN THE LANGUAGE OF MARKET</p>
-                  <h2>Discover the mechanics of the markets</h2>
-                  <p style={{ fontSize: '16px', lineHeight: '1.8' }}>
-                    From foundational concepts to advanced analytical methodologies, explore structured programmes covering technical analysis, trading strategies, market behaviour, and risk management. Gain the knowledge, strengthen your market understanding and shape your own strategy.
-                  </p>
-                  <div style={{ marginTop: '28px' }}>
-                    <button className="m-btn" onClick={() => go('/courses')}>
-                      Explore the Curriculum <FaArrowRight />
-                    </button>
+                <div className={content.hero?.workshopImage ? 'm-about-intro-grid' : undefined} style={content.hero?.workshopImage ? undefined : { maxWidth: '840px' }}>
+                  <div>
+                    <p className="m-kicker">{content.brand?.descriptor || 'LEARN THE LANGUAGE OF MARKET'}</p>
+                    <h2>Discover the mechanics of the markets</h2>
+                    <p style={{ fontSize: '16px', lineHeight: '1.8' }}>
+                      From foundational concepts to advanced analytical methodologies, explore structured programmes covering technical analysis, trading strategies, market behaviour, and risk management. Gain the knowledge, strengthen your market understanding and shape your own strategy.
+                    </p>
+                    <div style={{ marginTop: '28px' }}>
+                      <button className="m-btn" onClick={() => go('/courses')}>
+                        Explore the Curriculum <FaArrowRight />
+                      </button>
+                    </div>
                   </div>
+                  {content.hero?.workshopImage && (
+                    <div className="m-about-intro-media">
+                      <img src={content.hero.workshopImage} alt={`${brandName} workshop and market study`} loading="lazy" />
+                    </div>
+                  )}
                 </div>
               </section>
+
+              {/* Free Insight Video (if configured in Admin) */}
+              {embedVideoSrc && (
+                <section className="m-section m-tone" id="insight-video">
+                  <Heading
+                    eyebrow="FREE MARKET INSIGHT"
+                    title="Watch our educational overview"
+                    text="Preview our structured approach to reading market structure and managing risk."
+                  />
+                  <div className="m-video-embed">
+                    <iframe
+                      src={embedVideoSrc}
+                      title={`${brandName} insight video`}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      loading="lazy"
+                    />
+                  </div>
+                </section>
+              )}
 
               {/* The Four Pillars of Trading */}
               <section className="m-section m-tone" id="learning-process">
@@ -1023,6 +1305,12 @@ export default function MubsaExperience() {
                 </div>
               </section>
 
+              {/* Event & Workshop Gallery (if items are published in Admin) */}
+              <EventGallery
+                items={content.gallery || []}
+                openLightbox={item => open({ type: 'lightbox', title: item.title || 'Workshop photo', item })}
+              />
+
               {/* Voices of Mubsa Family (Testimonials) */}
               <section className="m-section" id="testimonials">
                 <Heading
@@ -1030,7 +1318,7 @@ export default function MubsaExperience() {
                   title="People from different paths, learning with purpose."
                   text="“Real experiences from our aspiring traders who are developing their market knowledge through practical education.”"
                 />
-                <TestimonialsShowcase items={content.testimonials} go={go} />
+                <TestimonialsShowcase items={content.testimonials} />
               </section>
 
               {/* Community Banner */}
@@ -1040,7 +1328,7 @@ export default function MubsaExperience() {
                   <h2>{content.community?.title || 'WE GROW TOGETHER.'}</h2>
                   <p>{content.community?.text || 'Be part of our growing community. Join our public Telegram channel to stay connected.'}</p>
                 </div>
-                <button className="m-btn" onClick={() => content.community?.buttonUrl ? window.open(content.community.buttonUrl, '_blank', 'noopener,noreferrer') : openTelegram()}>
+                <button className="m-btn" onClick={() => openActionUrl(content.community?.buttonUrl, openTelegram)}>
                   {content.community?.buttonLabel || 'Join our 5% CLUB'} <FaArrowRight />
                 </button>
               </section>
@@ -1180,13 +1468,56 @@ export default function MubsaExperience() {
                     { number: '2+', label: 'Years of Trading Education' },
                     { number: '100+', label: 'Learning Sessions & Industry Webinars' }
                   ]).map((item, index) => (
-                    <div className="m-stat-card" key={index}>
+                    <div className="m-stat-card" key={`${item.number}-${index}`}>
                       <strong>{item.number}</strong>
                       <span>{item.label}</span>
                     </div>
                   ))}
                 </div>
               </section>
+            </div>
+          )}
+
+          {/* EVENTS & WORKSHOPS PAGE */}
+          {path === '/events' && (
+            <div className="m-page">
+              <section className="m-section">
+                <Heading
+                  eyebrow="SEMINARS & LIVE WORKSHOPS"
+                  title="Upcoming learning sessions"
+                  text="Join live seminars and webinars to explore structured chart reading and disciplined trade planning."
+                />
+                {upcomingWebinars.length ? (
+                  <div className="m-course-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
+                    {upcomingWebinars.map(item => (
+                      <article className="m-card" key={item.id}>
+                        <p className="m-kicker">
+                          {new Date(item.startsAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: item.timeZone || 'Asia/Kolkata' })}
+                        </p>
+                        <h3>{item.title}</h3>
+                        {item.description && <p>{item.description}</p>}
+                        <p style={{ fontSize: '12px' }}>
+                          {item.durationMinutes} minutes{item.speaker ? ` · ${item.speaker}` : ''}
+                        </p>
+                        <button className="m-btn" onClick={() => handleWebinarRegister(item)}>
+                          {item.ctaLabel || content.registrationLabel || 'Register'} <FaArrowRight />
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="m-empty">
+                    <p>No live sessions are scheduled right now. Leave your details to be notified when the next Market DNA session opens.</p>
+                    <button className="m-btn" onClick={() => open({ type: 'webinar' })}>
+                      Request next session update <FaArrowRight />
+                    </button>
+                  </div>
+                )}
+              </section>
+              <EventGallery
+                items={content.gallery || []}
+                openLightbox={item => open({ type: 'lightbox', title: item.title || 'Workshop photo', item })}
+              />
             </div>
           )}
 
@@ -1198,7 +1529,9 @@ export default function MubsaExperience() {
           {/* COURSE DETAIL PAGE */}
           {routeCourse && (
             <section className="m-section">
+              <p className="m-kicker">COURSE {routeCourse.number || ''}</p>
               <h1>{routeCourse.name}</h1>
+              {routeCourse.tagline && <p className="m-gold" style={{ fontSize: '18px', fontWeight: 600 }}>{routeCourse.tagline}</p>}
               <p className="m-lead" style={{ fontSize: '18px', lineHeight: '1.8', margin: '24px 0 32px' }}>
                 {routeCourse.intro || routeCourse.description}
               </p>
@@ -1209,8 +1542,8 @@ export default function MubsaExperience() {
                 Enquire about this course <FaArrowRight />
               </button>
               <div className="m-modules">
-                {routeCourse.modules.map(([title, desc, items], i) => (
-                  <details key={title} open={i === 0}>
+                {(routeCourse.modules || []).map(([title, desc, items], i) => (
+                  <details key={`${title}-${i}`} open={i === 0}>
                     <summary>
                       <small>MODULE {i + 1}</small>
                       {title}
@@ -1218,14 +1551,21 @@ export default function MubsaExperience() {
                     <p>{desc}</p>
                     {items && items.length > 0 && (
                       <ul>
-                        {items.map(x => (
-                          <li key={x}>{x}</li>
+                        {items.map((x, idx) => (
+                          <li key={`${x}-${idx}`}>{x}</li>
                         ))}
                       </ul>
                     )}
                   </details>
                 ))}
               </div>
+              {(routeCourse.focusTitle || routeCourse.focus) && (
+                <div className="m-course-focus-box">
+                  <p className="m-kicker">LEARNING FOCUS</p>
+                  {routeCourse.focusTitle && <h2>{routeCourse.focusTitle}</h2>}
+                  {routeCourse.focus && <p style={{ whiteSpace: 'pre-line' }}>{routeCourse.focus}</p>}
+                </div>
+              )}
             </section>
           )}
 
@@ -1236,7 +1576,7 @@ export default function MubsaExperience() {
                 <div className="m-heading">
                   <p className="m-kicker">COURSE GUIDANCE</p>
                   <h1>Feeling stuck on choosing?</h1>
-                  <p>Choose the course level you are considering and share what you would like to study. Mubsa Fin Institute will contact you to confirm availability.</p>
+                  <p>Choose the course level you are considering and share what you would like to study. {brandName} will contact you to confirm availability.</p>
                 </div>
 
                 <div style={{ marginTop: '48px' }}>
@@ -1248,7 +1588,7 @@ export default function MubsaExperience() {
                     </div>
                     <div className="m-step-card">
                       <strong>STEP 02</strong>
-                      <p>Once you’ve submitted, Our support team will typically responds within 24 hours during business days.</p>
+                      <p>Once you’ve submitted, our support team typically responds within 24 hours during business days.</p>
                     </div>
                     <div className="m-step-card">
                       <strong>STEP 03</strong>
@@ -1261,7 +1601,8 @@ export default function MubsaExperience() {
               <section className="m-section">
                 <div style={{ maxWidth: '820px', margin: '0 auto' }}>
                   <CourseGuidanceForm
-                    initialCourse={new URLSearchParams(window.location.search).get('course') || ''}
+                    key={new URLSearchParams(search).get('course') || 'default'}
+                    initialCourse={new URLSearchParams(search).get('course') || ''}
                   />
                 </div>
               </section>
@@ -1277,7 +1618,7 @@ export default function MubsaExperience() {
                   title="People from different paths, learning with purpose."
                   text="“Real experiences from our aspiring traders who are developing their market knowledge through practical education.”"
                 />
-                <TestimonialsShowcase items={content.testimonials} go={go} />
+                <TestimonialsShowcase items={content.testimonials} />
               </section>
             </div>
           )}
@@ -1291,13 +1632,13 @@ export default function MubsaExperience() {
           {/* POLICY PAGES */}
           {policySlug && (
             <section className="m-section m-policy">
-              <p className="m-kicker">MUBSA FIN INSTITUTE</p>
+              <p className="m-kicker">{brandName.toUpperCase()}</p>
               <h1>{policy?.title || policySlug.replaceAll('-', ' ')}</h1>
               <p style={{ whiteSpace: 'pre-line' }}>
                 {policy?.body ||
                   (policySlug === 'risk-disclaimer'
-                    ? 'Trading and investing involve risk, including loss of capital. Mubsa provides educational information, not personalised investment advice. No course, research method, or webinar guarantees profit or future results.'
-                    : 'Please contact Mubsa Fin Institute for the current terms applicable to your course or enquiry. Confirm the schedule, fees, cancellation terms, and data-use details with the team before enrolling.')}
+                    ? `Trading and investing involve risk, including loss of capital. ${brandName} provides educational information, not personalised investment advice. No course, research method, or webinar guarantees profit or future results.`
+                    : `Please contact ${brandName} for the current terms applicable to your course or enquiry. Confirm the schedule, fees, cancellation terms, and data-use details with the team before enrolling.`)}
               </p>
               <a href={`mailto:${email}`}>{email}</a>
             </section>
@@ -1341,7 +1682,7 @@ export default function MubsaExperience() {
               }}
             >
               <img
-                src={content.brand?.logo || "/mubsa-logo.jpg"}
+                src={content.brand?.logo || '/mubsa-logo.jpg'}
                 alt={`${content.brand?.name || 'Mubsa Fin Institute°'} — ${content.brand?.tagline || 'We Grow Together'}`}
                 className="m-brand-img"
               />
@@ -1351,9 +1692,9 @@ export default function MubsaExperience() {
               </div>
             </a>
             <p>
-              {content.footer?.description || 'Build your market understanding through a structured, time-conscious approach. Mubsa Fin Institute helps learners study markets, charts, and risk with purpose.'}
+              {content.footer?.description || `Build your market understanding through a structured, time-conscious approach. ${brandName} helps learners study markets, charts, and risk with purpose.`}
             </p>
-            <p>{content.contact?.website || 'mubsafin.com'} · {content.contact.location}</p>
+            <p>{content.contact?.website || 'mubsafin.com'} · {content.contact?.location}</p>
             <p>
               Website :{' '}
               <a
@@ -1376,13 +1717,14 @@ export default function MubsaExperience() {
             {navLink('About', '/about')}
             {navLink('Founder', '/founder')}
             {navLink('Courses', '/courses')}
+            {navLink('Events', '/events')}
             {navLink('Testimonials', '/testimonials')}
           </div>
 
           <div className="m-footer-links">
             <h3>Legal</h3>
-            {['risk-disclaimer', 'terms-and-conditions', 'privacy-policy', 'refund-policy'].map(slug => (
-              <span key={slug}>{navLink(slug.replaceAll('-', ' '), `/policies/${slug}`)}</span>
+            {footerPolicies.map(({ slug, label }) => (
+              <span key={slug}>{navLink(label, `/policies/${slug}`)}</span>
             ))}
           </div>
 
@@ -1399,33 +1741,44 @@ export default function MubsaExperience() {
         </footer>
 
         <SocialDock links={content.socialLinks} telegramUrl={telegramUrl} whatsappUrl={whatsappUrl} />
+        <WhatsAppPanel url={whatsappUrl} brandName={brandName} />
         <BackToTop />
 
         {modal && (
           <Modal
             title={modal.type === 'welcome' ? 'Webinar registration' : modal.title || modal.type}
             close={close}
-            wide={['welcome', 'webinar', 'guidance'].includes(modal.type)}
+            wide={['welcome', 'webinar', 'guidance', 'lightbox'].includes(modal.type)}
           >
             {['welcome', 'webinar'].includes(modal.type) && (
               <div className="m-webinar-welcome">
                 <div className="m-webinar-mentor">
-                  <img src={content.about?.founderMentorImage || founder} alt={content.about?.founderName ? `${content.about.founderName}, ${content.about.founderRole}` : "Mubarak Ahmad, Founder & Academic Director"} />
+                  <img src={content.about?.founderMentorImage || founder} alt={content.about?.founderName ? `${content.about.founderName}, ${content.about.founderRole}` : 'Mubarak Ahmad, Founder & Academic Director'} />
                   <div className="m-mentor-label">
                     <strong>{content.about?.founderName || 'Mubarak Ahmad'}</strong>
                     <span>{content.about?.founderRole || 'Founder & Academic Director'}</span>
                   </div>
                 </div>
                 <div>
-                  <WebinarPanel webinar={modal.webinar || webinar} content={content} whatsappUrl={whatsappUrl}>
-                    <WebinarRegistrationForm webinar={modal.webinar || webinar} onSuccess={close} />
+                  <WebinarPanel webinar={modal.webinar || webinar} content={content}>
+                    <WebinarRegistrationForm webinar={modal.webinar || webinar} onClose={close} />
                   </WebinarPanel>
                 </div>
               </div>
             )}
 
             {modal.type === 'guidance' && (
-              <CourseGuidanceForm initialCourse={modal.subject || ''} onSuccess={close} />
+              <CourseGuidanceForm initialCourse={modal.subject || ''} onClose={close} />
+            )}
+
+            {modal.type === 'lightbox' && modal.item && (
+              <figure className="m-lightbox">
+                <img src={modal.item.image} alt={modal.item.title || 'Workshop photo'} />
+                <figcaption>
+                  <strong>{modal.item.title || 'Workshop session'}</strong>
+                  {modal.item.city && <p style={{ margin: '6px 0 0' }}>{modal.item.city}</p>}
+                </figcaption>
+              </figure>
             )}
           </Modal>
         )}

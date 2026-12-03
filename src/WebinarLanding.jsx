@@ -1,14 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FaCheck } from 'react-icons/fa6'
 import './webinar-landing.css'
 
-function Countdown({ startsAt }) {
+function Countdown({ startsAt, onExpired }) {
   const [now, setNow] = useState(() => Date.now())
+  const expiredRef = useRef(false)
+  const target = Date.parse(startsAt)
+  const seconds = Number.isFinite(target) ? Math.max(0, Math.floor((target - now) / 1000)) : 0
+
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    expiredRef.current = false
+  }, [startsAt])
+
+  useEffect(() => {
+    if (!Number.isFinite(target)) return undefined
+    if (Date.now() >= target) {
+      if (!expiredRef.current) {
+        expiredRef.current = true
+        onExpired?.()
+      }
+      return undefined
+    }
+    const timer = setInterval(() => {
+      const current = Date.now()
+      setNow(current)
+      if (current >= target) {
+        clearInterval(timer)
+        if (!expiredRef.current) {
+          expiredRef.current = true
+          onExpired?.()
+        }
+      }
+    }, 1000)
     return () => clearInterval(timer)
-  }, [])
-  const seconds = Math.max(0, Math.floor((Date.parse(startsAt) - now) / 1000))
+  }, [target, onExpired])
+
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   const units = [
     ['Days', Math.floor(seconds / 86400)],
@@ -31,7 +57,8 @@ function Countdown({ startsAt }) {
   )
 }
 
-export default function WebinarLanding({ webinar, register, content }) {
+export default function WebinarLanding({ webinar, register, content, go, onExpired }) {
+  const brandName = content?.brand?.shortName || content?.brand?.name || 'Mubsa Fin Institute'
   const date =
     webinar &&
     new Date(webinar.startsAt).toLocaleString('en-IN', {
@@ -44,14 +71,23 @@ export default function WebinarLanding({ webinar, register, content }) {
   return (
     <div className="wl-page">
       <div className="wl-top">
-        <a href="/" className="wl-brand">
+        <a
+          href="/"
+          className="wl-brand"
+          onClick={(e) => {
+            if (go && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault()
+              go('/')
+            }
+          }}
+        >
           <img
-            src={content?.brand?.logo || "/mubsa-logo.jpg"}
-            alt={content?.brand?.name || "Mubsa Fin Institute"}
+            src={content?.brand?.logo || '/mubsa-logo.jpg'}
+            alt={content?.brand?.name || brandName}
             style={{ height: '34px', width: 'auto', borderRadius: '4px', verticalAlign: 'middle' }}
           />
         </a>
-        {webinar ? <Countdown startsAt={webinar.startsAt} /> : <span className="wl-top-note">Your first step on Market DNA</span>}
+        {webinar ? <Countdown startsAt={webinar.startsAt} onExpired={onExpired} /> : <span className="wl-top-note">Your first step on Market DNA</span>}
         <button className="m-btn" onClick={register}>
           YES, I’M IN
         </button>
@@ -59,7 +95,7 @@ export default function WebinarLanding({ webinar, register, content }) {
 
       <section className="wl-hero">
         <p className="wl-intro">For learners ready to understand the markets with more clarity</p>
-        <h1>Learn the market. Build a structured approach.</h1>
+        <h1>{webinar?.title || 'Learn the market. Build a structured approach.'}</h1>
 
         <div className="wl-benefits">
           <div>
@@ -82,16 +118,16 @@ export default function WebinarLanding({ webinar, register, content }) {
 
         <div className="wl-introduction">
           <div className="wl-mentor">
-            <img src={content?.about?.founderMentorImage || "/client-founder.jpg"} alt={content?.about?.founderName ? `${content.about.founderName}, ${content.about.founderRole}` : "Mubarak Ahmad, founder of Mubsa Fin Institute"} />
+            <img src={content?.about?.founderMentorImage || '/client-founder.jpg'} alt={content?.about?.founderName ? `${content.about.founderName}, ${content.about.founderRole}` : `Mubarak Ahmad, founder of ${brandName}`} />
             <div>
-              <strong>{content?.about?.founderName || "Mubarak Ahmad"}</strong>
-              <span>{content?.about?.founderRole || "Founder & Academic Director."}</span>
+              <strong>{content?.about?.founderName || 'Mubarak Ahmad'}</strong>
+              <span>{content?.about?.founderRole || 'Founder & Academic Director.'}</span>
             </div>
           </div>
           <div className="wl-highlights">
             <h2>What you can explore</h2>
             <p>
-              Join Mubsa Fin Institute to explore market concepts, chart analysis, and a more considered approach to trading.
+              {webinar?.description || `Join ${brandName} to explore market concepts, chart analysis, and a more considered approach to trading.`}
             </p>
             <ul>
               <li>Understand market structure and price charts</li>
@@ -104,6 +140,7 @@ export default function WebinarLanding({ webinar, register, content }) {
                 <strong>{date}</strong>
                 <br />
                 {webinar.timeZone || 'Asia/Kolkata'} · {webinar.durationMinutes} minutes
+                {webinar.speaker ? <> · {webinar.speaker}</> : null}
               </p>
             ) : (
               <p className="wl-date">The next session date will be announced soon. Request an update below.</p>
@@ -118,13 +155,12 @@ export default function WebinarLanding({ webinar, register, content }) {
       <section className="wl-disclaimer">
         <h2>Educational information</h2>
         <p>
-          Trading and investing involve risk, including loss of capital. This webinar is for education and does not
-          guarantee profits or provide personalised investment advice.
+          {content?.footer?.disclaimer || 'Trading and investing involve risk, including loss of capital. This webinar is for education and does not guarantee profits or provide personalised investment advice.'}
         </p>
       </section>
 
       <div className="wl-sticky">
-        <span>Build your market understanding with Mubsa</span>
+        <span>Build your market understanding with {brandName}</span>
         <button className="m-btn" onClick={register}>
           {ctaLabel}
         </button>

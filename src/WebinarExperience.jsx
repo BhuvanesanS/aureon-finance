@@ -3,12 +3,13 @@ import { FaArrowRight, FaTelegram } from 'react-icons/fa6'
 
 export function AnnouncementTicker({ webinar, telegramUrl = 'https://t.me/mubsafin', register, slides = [], content }) {
   const [paused, setPaused] = useState(false)
-  const date = webinar && new Date(webinar.startsAt).toLocaleString('en-IN', { dateStyle:'medium', timeStyle:'short', timeZone:webinar.timeZone || 'Asia/Kolkata' })
+  const date = webinar && new Date(webinar.startsAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: webinar.timeZone || 'Asia/Kolkata' })
   const rawWebinarTitle = webinar?.title || content?.popupTitle || 'Market DNA'
   const webinarTitle = rawWebinarTitle.replace(/^join our upcoming\s*:?\s*/i, '').trim() || 'Market DNA'
+  const communityLabel = content?.communityLabel || 'The 5% CLUB'
   const announcements = [
     webinar ? `Upcoming session: ${webinarTitle} · ${date}` : `Upcoming session: ${webinarTitle}`,
-    'Join our OPEN 5% CLUB on Telegram.',
+    `Join ${communityLabel} on Telegram.`,
     ...slides.filter(item => item.type !== 'session' && !item.id.startsWith('course-')).map(item => item.title),
   ]
   const openTelegram = () => {
@@ -33,7 +34,7 @@ export function AnnouncementTicker({ webinar, telegramUrl = 'https://t.me/mubsaf
           Details <FaArrowRight />
         </button>
         <button className="m-text" onClick={openTelegram}>
-          <FaTelegram /> {content?.communityLabel || 'The 5% CLUB'}
+          <FaTelegram /> {communityLabel}
         </button>
         <button
           className="m-icon"
@@ -48,9 +49,10 @@ export function AnnouncementTicker({ webinar, telegramUrl = 'https://t.me/mubsaf
 }
 
 export function WebinarPanel({ webinar, content, children }) {
+  const brandKicker = (content?.brand?.shortName || content?.brand?.name || 'Mubsa Fin Institute').toUpperCase()
   return (
     <>
-      <p className="m-kicker">MUBSA FIN INSTITUTE · LIVE WEBINAR</p>
+      <p className="m-kicker">{brandKicker} · LIVE WEBINAR</p>
       <h2>{webinar?.title || content?.popupTitle || 'Join our upcoming Market DNA'}</h2>
       {webinar ? (
         <>

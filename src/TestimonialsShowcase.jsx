@@ -4,9 +4,10 @@ import './testimonials.css'
 const avatarTones = ['amber', 'violet', 'pink', 'blue', 'teal', 'orange']
 
 function initials(name) {
-  return name
+  return String(name || '')
     .replace(/^(Mr|Mrs|Miss|Ms)\.?\s+/i, '')
     .split(/\s+/)
+    .filter(Boolean)
     .slice(0, 2)
     .map(part => part[0])
     .join('')
@@ -14,15 +15,23 @@ function initials(name) {
 }
 
 function TestimonialCard({ story, index }) {
-  const rating = Math.min(Math.max(Number(story.rating) || 5, 0), 5)
+  const hasRating = story.rating !== null && story.rating !== '' && story.rating !== undefined && Number(story.rating) > 0
+  const rating = hasRating ? Math.min(Math.max(Math.round(Number(story.rating)), 1), 5) : 0
+  const quoteText = story.quote?.trim() || ''
 
   return (
     <article className="m-testimonial-card" aria-label={`Learner story from ${story.name}`}>
       <FaQuoteLeft className="m-testimonial-quote" aria-hidden="true" />
-      <div className="m-testimonial-rating" aria-label={`${rating} out of 5 for class clarity`}>
-        {Array.from({ length: 5 }, (_, star) => <FaStar key={star} aria-hidden="true" className={star < rating ? 'filled' : ''} />)}
-      </div>
-      <blockquote>“{story.quote}”</blockquote>
+      {hasRating && (
+        <div className="m-testimonial-rating" aria-label={`${rating} out of 5 for class clarity`}>
+          {Array.from({ length: 5 }, (_, star) => <FaStar key={star} aria-hidden="true" className={star < rating ? 'filled' : ''} />)}
+        </div>
+      )}
+      {quoteText ? (
+        <blockquote>“{quoteText}”</blockquote>
+      ) : (
+        <p className="m-feedback-rating-only">Rated the class easy to understand.</p>
+      )}
       <footer>
         <span className={`m-testimonial-avatar tone-${avatarTones[index % avatarTones.length]}`} aria-hidden="true">
           {initials(story.name)}
@@ -42,7 +51,6 @@ export default function TestimonialsShowcase({ items = [] }) {
   const stories = items.map((item, index) => ({
     ...item,
     id: `${item.name}-${index}`,
-    quote: item.quote?.trim() || 'Rated the class easy to understand and thoughtfully structured.'
   }))
   if (!stories.length) return <p className="m-empty">Learner stories will be published with permission. No trading results are guaranteed.</p>
 
