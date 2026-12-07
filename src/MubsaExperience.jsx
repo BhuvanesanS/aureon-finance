@@ -901,12 +901,27 @@ export default function MubsaExperience() {
   useEffect(() => {
     const iconHref = content.brand?.favicon
     if (!iconHref) return
-    let link = document.querySelector('link[rel="icon"]')
+    const cleanPath = iconHref.split('?')[0].toLowerCase()
+    const iconType = cleanPath.endsWith('.svg')
+      ? 'image/svg+xml'
+      : cleanPath.endsWith('.png')
+        ? 'image/png'
+        : cleanPath.endsWith('.ico')
+          ? 'image/x-icon'
+          : cleanPath.endsWith('.webp')
+            ? 'image/webp'
+            : cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : ''
+    let link = document.querySelector('link[rel="icon"][data-dynamic-favicon]') || document.querySelector('link[rel="icon"]')
     if (!link) {
       link = document.createElement('link')
       link.rel = 'icon'
       document.head.appendChild(link)
     }
+    link.setAttribute('data-dynamic-favicon', 'true')
+    if (iconType) link.type = iconType
+    else link.removeAttribute('type')
     link.href = iconHref
   }, [content.brand?.favicon])
 

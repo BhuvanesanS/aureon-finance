@@ -63,6 +63,32 @@ export default function AdminDashboard() {
 
   const brandLogo = data.settings?.content?.brand?.logo || '/mubsa-logo.jpg'
   const brandName = data.settings?.content?.brand?.name || 'Mubsa Fin Institute'
+  const brandFavicon = data.settings?.content?.brand?.favicon || '/favicon.svg'
+
+  useEffect(() => {
+    const cleanPath = brandFavicon.split('?')[0].toLowerCase()
+    const iconType = cleanPath.endsWith('.svg')
+      ? 'image/svg+xml'
+      : cleanPath.endsWith('.png')
+        ? 'image/png'
+        : cleanPath.endsWith('.ico')
+          ? 'image/x-icon'
+          : cleanPath.endsWith('.webp')
+            ? 'image/webp'
+            : cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : ''
+    let link = document.querySelector('link[rel="icon"][data-dynamic-favicon]') || document.querySelector('link[rel="icon"]')
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+    link.setAttribute('data-dynamic-favicon', 'true')
+    if (iconType) link.type = iconType
+    else link.removeAttribute('type')
+    link.href = brandFavicon
+  }, [brandFavicon])
 
   const selectTab = (nextTab) => {
     setTab(nextTab)

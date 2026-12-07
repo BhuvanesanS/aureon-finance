@@ -1,12 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88" role="img" aria-labelledby="title">
-  <title>Mubsa Fin Institute mark</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="mubsa-favicon-title">
+  <title id="mubsa-favicon-title">Mubsa Fin Institute</title>
   <defs>
-    <linearGradient id="g" x1="8" y1="8" x2="80" y2="80" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#C4F28A"/>
-      <stop offset="1" stop-color="#AFE163"/>
+    <linearGradient id="mubsa-bg" x1="32" y1="20" x2="480" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#173D25"/>
+      <stop offset="55%" stop-color="#0E2818"/>
+      <stop offset="100%" stop-color="#081A10"/>
     </linearGradient>
+    <radialGradient id="mubsa-glow" cx="72%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#C4F28A" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0E2818" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="88" height="88" rx="23" fill="#081A11"/>
-  <path d="M20 60V27h11.5l12.5 18L56.5 27H68v33H56V45l-10.7 15h-2.6L32 45v15H20Z" fill="url(#g)"/>
-  <circle cx="67" cy="19" r="5" fill="#F2FBEC"/>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#mubsa-bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#mubsa-glow)"/>
+  <rect x="14" y="14" width="484" height="484" rx="106" fill="none" stroke="#C4F28A" stroke-opacity="0.24" stroke-width="10"/>
+  <g fill="#FFFFFF">
+    <!-- Left candlestick -->
+    <rect x="108" y="144" width="44" height="266" rx="8"/>
+    <rect x="84" y="176" width="92" height="202" rx="6"/>
+    <!-- Right taller candlestick -->
+    <rect x="360" y="96" width="44" height="314" rx="8"/>
+    <rect x="336" y="130" width="92" height="248" rx="6"/>
+    <!-- Smooth sculpted center V matching Mubsa Fin Institute logo -->
+    <path d="M188 184 C208 194 226 226 256 276 C286 226 304 190 324 176 L324 270 C306 302 288 336 274 352 C264 363 248 363 238 352 C224 336 206 302 188 270 Z"/>
+  </g>
 </svg>
