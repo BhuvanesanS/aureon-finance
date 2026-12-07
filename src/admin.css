@@ -159,3 +159,20 @@
 /* Section Header Badges */
 .admin-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 12px; background: #eaf4e6; color: #275a30; font-size: 10px; font-weight: 700; }
 
+/* Excel Export Controls */
+.admin-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-shrink: 0; }
+.admin-export-hero-btn { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border: 1px solid rgba(196, 242, 138, .6); border-radius: 22px; background: #c4f28a; color: #12371e; font-size: 12px; font-weight: 800; white-space: nowrap; box-shadow: 0 8px 22px rgba(9, 34, 18, .22); transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.admin-export-hero-btn:hover:not(:disabled) { transform: translateY(-1px); background: #d6fb9f; box-shadow: 0 12px 26px rgba(9, 34, 18, .28); }
+.admin-export-hero-btn:disabled { cursor: not-allowed; opacity: .55; transform: none; }
+.admin-panel-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.admin-export-btn { min-height: 40px !important; padding: 0 15px !important; font-size: 12px !important; white-space: nowrap; }
+.admin-export-btn:disabled { cursor: not-allowed; opacity: .55; transform: none; }
+.admin-export-btn svg, .admin-export-hero-btn svg { font-size: 14px; flex-shrink: 0; }
+@media (max-width: 580px) {
+  .admin-heading-actions { width: 100%; }
+  .admin-export-hero-btn { width: 100%; }
+  .admin-panel-head { flex-wrap: wrap; }
+  .admin-panel-head-actions { width: 100%; }
+  .admin-export-btn { flex: 1; }
+}
+

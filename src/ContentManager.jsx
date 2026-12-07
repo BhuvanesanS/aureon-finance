@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { FaFileExcel } from 'react-icons/fa6'
 import ContentEditors from './ContentEditors'
+import { downloadAdminExcel } from './downloadExcel'
 
 async function request(path, options = {}) {
   const res = await fetch(path, {
@@ -119,9 +121,25 @@ export default function ContentManager({ section = 'Content', onPublished }) {
   )
 }
 
-export function EnquiryManager({ bookings, refresh }) {
+export function EnquiryManager({ bookings, totalClients = bookings.length, refresh }) {
   const [notice, setNotice] = useState({ type: '', text: '' })
   const [busy, setBusy] = useState('')
+  const [exportingScope, setExportingScope] = useState('')
+
+  async function handleExport(scope) {
+    if (exportingScope) return
+    setExportingScope(scope)
+    setNotice({ type: '', text: '' })
+    try {
+      const { filename, count } = await downloadAdminExcel(scope)
+      const countText = count !== null ? ` (${count} ${count === 1 ? 'record' : 'records'})` : ''
+      setNotice({ type: 'success', text: `Excel downloaded: ${filename}${countText}.` })
+    } catch (e) {
+      setNotice({ type: 'error', text: e.message })
+    } finally {
+      setExportingScope('')
+    }
+  }
 
   async function update(id, status) {
     setBusy(id)
@@ -144,7 +162,30 @@ export function EnquiryManager({ bookings, refresh }) {
           <p className="eyebrow">CUSTOMER ENQUIRIES</p>
           <h2>Course & webinar enquiries</h2>
         </div>
-        <span className="admin-count">{bookings.length}</span>
+        <div className="admin-panel-head-actions">
+          <span className="admin-count">{bookings.length}</span>
+          <button
+            type="button"
+            className="admin-primary admin-export-btn"
+            disabled={Boolean(exportingScope) || bookings.length === 0}
+            title={bookings.length === 0 ? 'No enquiries to export yet' : 'Download all enquiries as Excel (.xlsx)'}
+            onClick={() => handleExport('enquiries')}
+          >
+            <FaFileExcel aria-hidden="true" />
+            {exportingScope === 'enquiries' ? 'Exporting…' : 'Download Excel (.xlsx)'}
+          </button>
+          {totalClients > bookings.length && (
+            <button
+              type="button"
+              className="admin-secondary admin-export-btn"
+              disabled={Boolean(exportingScope)}
+              onClick={() => handleExport('clients')}
+            >
+              <FaFileExcel aria-hidden="true" />
+              {exportingScope === 'clients' ? 'Exporting…' : 'All Clients (.xlsx)'}
+            </button>
+          )}
+        </div>
       </div>
       {notice.text && <p className={`admin-notice ${notice.type}`} role="status">{notice.text}</p>}
       {!bookings.length ? (

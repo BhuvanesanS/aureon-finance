@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { FaFileExcel } from 'react-icons/fa6'
 import './admin.css'
 import ContentManager, { EnquiryManager } from './ContentManager'
+import { downloadAdminExcel } from './downloadExcel'
 
 const emptyWebinar = () => ({ title: '', description: '', startsAt: '', durationMinutes: 60, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata', speaker: 'Instructor name', status: 'published', joinUrl: '', registrationUrl: '', ctaLabel: '', createZoom: false })
 const formatDate = (value, zone = 'Asia/Kolkata') => new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })
@@ -45,6 +47,7 @@ export default function AdminDashboard() {
   const [webinar, setWebinar] = useState(emptyWebinar)
   const [editingId, setEditingId] = useState('')
   const [busy, setBusy] = useState(false)
+  const [exportingScope, setExportingScope] = useState('')
   const [notice, setNotice] = useState({ type: '', text: '' })
   const [now, setNow] = useState(() => Date.now())
 
@@ -194,6 +197,23 @@ export default function AdminDashboard() {
     }
   }
 
+  const exportExcel = async (scope) => {
+    if (exportingScope) return
+    setExportingScope(scope)
+    setNotice({ type: '', text: '' })
+    try {
+      const { filename, count } = await downloadAdminExcel(scope)
+      const countText = count !== null ? ` (${count} ${count === 1 ? 'record' : 'records'})` : ''
+      setNotice({ type: 'success', text: `Excel downloaded: ${filename}${countText}.` })
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message })
+    } finally {
+      setExportingScope('')
+    }
+  }
+
+  const totalClientRecords = data.registrations.length + data.bookings.length
+
   if (checking) return <div className="admin-loading" role="status">Checking admin session…</div>
 
   if (!authenticated) {
@@ -246,7 +266,19 @@ export default function AdminDashboard() {
             <h1>Admin <em>workspace.</em></h1>
             <p className="admin-muted">Full administrative control: customize all website details, headlines, logos, hero banners, images, courses, and student reviews.</p>
           </div>
-          <a className="admin-view-site" href="/" target="_blank" rel="noreferrer">View live site ↗</a>
+          <div className="admin-heading-actions">
+            <button
+              type="button"
+              className="admin-export-hero-btn"
+              disabled={Boolean(exportingScope) || totalClientRecords === 0}
+              title={totalClientRecords === 0 ? 'No registered clients to export yet' : 'Download all webinar registrations and enquiries as Excel (.xlsx)'}
+              onClick={() => exportExcel('clients')}
+            >
+              <FaFileExcel aria-hidden="true" />
+              {exportingScope === 'clients' ? 'Exporting Excel…' : `Download All Clients (${totalClientRecords})`}
+            </button>
+            <a className="admin-view-site" href="/" target="_blank" rel="noreferrer">View live site ↗</a>
+          </div>
         </section>
 
         {notice.text && <p className={`admin-notice ${notice.type}`} role="status">{notice.text}</p>}
@@ -456,7 +488,30 @@ export default function AdminDashboard() {
                 <p className="eyebrow">ATTENDEE RECORDS</p>
                 <h2>Webinar registrations</h2>
               </div>
-              <span className="admin-count">{data.registrations.length}</span>
+              <div className="admin-panel-head-actions">
+                <span className="admin-count">{data.registrations.length}</span>
+                <button
+                  type="button"
+                  className="admin-primary admin-export-btn"
+                  disabled={Boolean(exportingScope) || data.registrations.length === 0}
+                  title={data.registrations.length === 0 ? 'No webinar registrations to export yet' : 'Download all webinar registrations as Excel (.xlsx)'}
+                  onClick={() => exportExcel('registrations')}
+                >
+                  <FaFileExcel aria-hidden="true" />
+                  {exportingScope === 'registrations' ? 'Exporting…' : 'Download Excel (.xlsx)'}
+                </button>
+                {data.bookings.length > 0 && (
+                  <button
+                    type="button"
+                    className="admin-secondary admin-export-btn"
+                    disabled={Boolean(exportingScope)}
+                    onClick={() => exportExcel('clients')}
+                  >
+                    <FaFileExcel aria-hidden="true" />
+                    {exportingScope === 'clients' ? 'Exporting…' : 'All Clients (.xlsx)'}
+                  </button>
+                )}
+              </div>
             </div>
             {data.registrations.length ? (
               <div className="admin-table-wrap">
@@ -498,7 +553,11 @@ export default function AdminDashboard() {
         )}
 
         {tab === 'Enquiries' && (
-          <EnquiryManager bookings={data.bookings} refresh={loadDashboard} />
+          <EnquiryManager
+            bookings={data.bookings}
+            totalClients={totalClientRecords}
+            refresh={loadDashboard}
+          />
         )}
 
         {tab === 'Settings' && (
