@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { crc32 } from 'node:zlib'
 import { buildXlsxWorkbook, createClientExportWorkbook, sanitizeSpreadsheetText } from '../server/excel.js'
-import { extractFilename } from '../src/downloadExcel.js'
+import { downloadAdminExcel, extractFilename } from '../src/downloadExcel.js'
 
 /**
  * Minimal strict PKZIP parser to verify generated `.xlsx` binaries structurally:
@@ -327,4 +327,87 @@ test('admin dashboard UI exposes Excel download buttons on workspace header, Reg
   assert.match(adminSrc, /Download Excel \(\.xlsx\)/)
   assert.match(managerSrc, /handleExport\('enquiries'\)/)
   assert.match(managerSrc, /Download Excel \(\.xlsx\)/)
+})
+
+test('downloadAdminExcel falls back to live /api/admin/dashboard when remote export route returns 404, and propagates 401', async () => {
+  const sampleStore = {
+    webinars: [{ id: 'w-1', title: 'Live Strategy Session' }],
+    registrations: [
+      { id: 'r-1', reference: 'MFI-W-2026-AAA111', webinarId: 'w-1', name: 'Asha Ravi', email: 'asha@example.test', phone: '+91 98400 12345', city: 'Chennai', profession: 'Student', consent: true, delivery: { email: 'accepted', whatsapp: 'pending' }, createdAt: '2026-12-07T10:00:00.000Z' },
+    ],
+    bookings: [
+      { id: 'b-1', reference: 'MFI-2026-BBB222', fullName: 'Vikram Rao', email: 'vikram@example.test', phone: '+91 98400 54321', kind: 'course-enquiry', course: 'Basic Course', message: 'Call after 6pm', status: 'requested', consent: true, createdAt: '2026-12-07T11:00:00.000Z' },
+    ],
+  }
+
+  let capturedBlob = null
+  let capturedFilename = ''
+  const calls = []
+
+  const fallbackResult = await downloadAdminExcel('clients', {
+    fetchImpl: async (url) => {
+      calls.push(url)
+      if (url === '/api/admin/export/clients.xlsx') {
+        return new Response(JSON.stringify({ message: 'Route not found.' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/admin/dashboard') {
+        return new Response(JSON.stringify(sampleStore), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    },
+    downloadImpl: (blob, filename) => {
+      capturedBlob = blob
+      capturedFilename = filename
+    },
+  })
+
+  assert.deepEqual(calls, ['/api/admin/export/clients.xlsx', '/api/admin/dashboard'])
+  assert.equal(fallbackResult.source, 'dashboard-fallback')
+  assert.equal(fallbackResult.count, 2)
+  assert.match(capturedFilename, /^mubsa-all-registered-clients-\d{4}-\d{2}-\d{2}\.xlsx$/)
+  assert.ok(capturedBlob instanceof Blob)
+
+  const parsedFiles = parseAndValidateZip(new Uint8Array(await capturedBlob.arrayBuffer()))
+  const combinedSheet = parsedFiles.get('xl/worksheets/sheet1.xml')
+  assert.match(combinedSheet, /Asha Ravi/)
+  assert.match(combinedSheet, /Vikram Rao/)
+
+  // 401 unauthorized must NOT silently fall back and must surface auth error
+  await assert.rejects(
+    () => downloadAdminExcel('clients', {
+      fetchImpl: async () => new Response(JSON.stringify({ message: 'Please sign in to manage webinars.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      downloadImpl: () => { throw new Error('Should not trigger download on 401') },
+    }),
+    /Please sign in to manage webinars\./
+  )
+})
+
+test('proper Mubsa logo favicon assets (SVG, PNG, Apple Touch, ICO) exist and are wired in index.html', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"/)
+  assert.match(html, /rel="icon" type="image\/png" sizes="32x32" href="\/favicon-32x32\.png"/)
+  assert.match(html, /rel="icon" type="image\/png" sizes="16x16" href="\/favicon-16x16\.png"/)
+  assert.match(html, /rel="shortcut icon" href="\/favicon\.ico"/)
+  assert.match(html, /rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png"/)
+
+  const svg = await readFile(new URL('../public/favicon.svg', import.meta.url), 'utf8')
+  assert.match(svg, /Mubsa Fin Institute/)
+  assert.doesNotMatch(svg, /#863bff/i, 'Legacy purple Vite favicon must be replaced')
+
+  for (const pngFile of ['favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png']) {
+    const buf = await readFile(new URL(`../public/${pngFile}`, import.meta.url))
+    assert.deepEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${pngFile} must be valid PNG`)
+  }
+
+  const ico = await readFile(new URL('../public/favicon.ico', import.meta.url))
+  assert.deepEqual([...ico.subarray(0, 4)], [0x00, 0x00, 0x01, 0x00], 'favicon.ico must have valid ICO header')
 })
