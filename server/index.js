@@ -3,6 +3,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { defaultContent, validateContent } from './content.js'
+import { createClientExportWorkbook } from './excel.js'
 
 const staticDirectory = resolve('dist')
 let runtimeEnv = process.env
@@ -879,6 +880,27 @@ export function createApiServer() {
             registrations: sortByCreatedDesc(store.registrations),
             bookings: sortByCreatedDesc(store.bookings),
           })
+          return
+        }
+
+        if (method === 'GET' && /^\/api\/admin\/export\/(registrations|enquiries|clients)\.xlsx$/.test(url.pathname)) {
+          const scope = url.pathname.slice('/api/admin/export/'.length, -'.xlsx'.length)
+          const store = await readStore()
+          const { bytes, count, baseFilename } = createClientExportWorkbook(scope, store)
+          const stamp = new Date().toISOString().slice(0, 10)
+          const filename = `${baseFilename}-${stamp}.xlsx`
+          const cors = corsHeaders(request)
+          response.writeHead(200, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': `attachment; filename="${filename}"`,
+            'Content-Length': String(bytes.byteLength),
+            'Cache-Control': 'no-store',
+            'X-Export-Count': String(count),
+            ...securityHeaders,
+            ...cors,
+            ...(Object.keys(cors).length ? { 'Access-Control-Expose-Headers': 'Content-Disposition, X-Export-Count' } : {}),
+          })
+          response.end(Buffer.from(bytes))
           return
         }
 
