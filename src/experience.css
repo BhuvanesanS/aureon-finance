@@ -126,6 +126,7 @@ body { margin:0; min-width:0; }
 @media(prefers-reduced-motion:reduce) { .m-ticker-track { animation:none; width:auto; }.m-ticker-group { flex-wrap:wrap; gap:8px; }.m-ticker-group span { white-space:normal; padding:0; }.m-ticker-group[aria-hidden=true] { display:none; } }
 
 .m-brand-img { height:38px; width:auto; max-width:140px; object-fit:contain; border-radius:4px; vertical-align:middle; }
+:root[data-theme=light] .m-brand-img { background:#0d2b1c; padding:5px 10px; border-radius:8px; border:1px solid rgba(36,66,40,.2); }
 .m-brand-title { display:flex; flex-direction:column; line-height:1.15; }
 .m-brand-title strong { font-size:15px; letter-spacing:0.04em; color:var(--m-text); }
 .m-brand-title small { font-size:10px; color:var(--m-gold); letter-spacing:0.08em; margin-top:2px; font-weight:600; }
