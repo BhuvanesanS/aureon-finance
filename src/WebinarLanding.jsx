@@ -84,7 +84,8 @@ export default function WebinarLanding({ webinar, register, content, go, onExpir
           <img
             src={content?.brand?.logo || '/mubsa-logo.jpg'}
             alt={content?.brand?.name || brandName}
-            style={{ height: '34px', width: 'auto', borderRadius: '4px', verticalAlign: 'middle' }}
+            className="m-brand-img"
+            style={{ height: '34px', width: 'auto', verticalAlign: 'middle' }}
           />
         </a>
         {webinar ? <Countdown startsAt={webinar.startsAt} onExpired={onExpired} /> : <span className="wl-top-note">Your first step on Market DNA</span>}
