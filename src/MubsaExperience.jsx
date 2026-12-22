@@ -1256,14 +1256,11 @@ export default function MubsaExperience() {
                 </div>
                 <div className="m-pillar-tree" aria-label="The four pillars of trading">
                   <div className="m-pillars-grid">
-                    {[
-                      { number: 'PILLAR 01', title: 'Plan', text: 'Define your entry, exit, and trading conditions before entering.' },
-                      { number: 'PILLAR 02', title: 'Protect', text: 'Preserve capital with a clear stop-loss and calculated risk.' },
-                      { number: 'PILLAR 03', title: 'Control', text: 'Stay disciplined through changing market conditions.' },
-                      { number: 'PILLAR 04', title: 'Review', text: 'Record, analyse, and learn from every trade outcome.' }
-                    ].map(({ number, title, text }) => (
-                      <article className="m-pillar-card" key={number}>
-                        <span className="m-pillar-icon"><FaPlus aria-hidden="true" /></span>
+                    {(content?.pillars?.length ? content.pillars : defaults.pillars).map(({ number, title, text, image }, idx) => (
+                      <article className="m-pillar-card" key={`${number}-${idx}`}>
+                        <span className={`m-pillar-icon${image ? ' has-image' : ''}`}>
+                          {image ? <img src={image} alt={title} loading="lazy" /> : <FaPlus aria-hidden="true" />}
+                        </span>
                         <span className="m-pillar-copy">
                           <span className="m-pillar-num">{number}</span>
                           <h3>{title}</h3>

@@ -215,6 +215,7 @@ export default function ContentEditors({ section, content, field }) {
   const about = content.about || {}
   const stats = content.stats || []
   const stages = content.stages || []
+  const pillars = content.pillars || []
   const promises = content.promises || []
   const community = content.community || {}
   const footer = content.footer || {}
@@ -341,6 +342,42 @@ export default function ContentEditors({ section, content, field }) {
         ))}
         <button type="button" className="admin-secondary" disabled={stats.length >= 12} onClick={() => field('stats', [...stats, { number: '10+', label: 'New Metric' }])}>
           Add Statistic Card
+        </button>
+      </>
+    )
+  }
+
+  // FOUR PILLARS OF TRADING
+  if (section === 'Four Pillars') {
+    return (
+      <>
+        <p className="admin-muted">
+          Upload an image for each trading pillar card (Plan, Protect, Control, Review) to replace the default <strong>+</strong> icon, or clear an image to revert to <strong>+</strong>.
+        </p>
+        {pillars.map((pillar, index) => (
+          <fieldset className="admin-editor-entry" key={index}>
+            <legend>{pillar.number || `PILLAR 0${index + 1}`}: {pillar.title || 'New Pillar'}</legend>
+            <div className="admin-form-grid">
+              <TextField label="Pillar label (e.g. PILLAR 01)" maxLength={20} value={pillar.number} onChange={val => update('pillars', index, 'number', val)} />
+              <TextField label="Pillar title (e.g. Plan)" required maxLength={100} value={pillar.title} onChange={val => update('pillars', index, 'title', val)} />
+            </div>
+            <TextField label="Pillar description" maxLength={500} value={pillar.text} onChange={val => update('pillars', index, 'text', val)} />
+            <ImageField
+              label="Pillar icon image (optional — leave empty to show +)"
+              value={pillar.image}
+              onChange={val => update('pillars', index, 'image', val)}
+              helpText="Upload a square PNG/JPG/WebP/SVG or click Clear/Remove to delete the image."
+            />
+            {actions('pillars', index, 1)}
+          </fieldset>
+        ))}
+        <button
+          type="button"
+          className="admin-secondary"
+          disabled={pillars.length >= 8}
+          onClick={() => field('pillars', [...pillars, { number: `PILLAR ${String(pillars.length + 1).padStart(2, '0')}`, title: '', text: '', image: '' }])}
+        >
+          Add Pillar
         </button>
       </>
     )

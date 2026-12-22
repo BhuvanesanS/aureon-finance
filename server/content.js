@@ -189,6 +189,19 @@ export function validateContent(input) {
     text: text(entry.text, 500)
   }))
 
+  // Pillars validation
+  const pillars = input.pillars ?? defaultContent.pillars ?? []
+  result.pillars = list(pillars, 8, 'pillars').map((entry, index) => {
+    const image = text(entry.image, 500)
+    if (!imageValid(image)) throw new Error('Pillar image must be a valid HTTPS URL or local image path.')
+    return {
+      number: text(entry.number || `PILLAR ${String(index + 1).padStart(2, '0')}`, 20),
+      title: required(entry.title, 100, 'pillar title'),
+      text: text(entry.text, 500),
+      image
+    }
+  })
+
   // Promises validation
   const promises = input.promises ?? defaultContent.promises ?? []
   result.promises = list(promises, 10, 'promises').map(entry => ({

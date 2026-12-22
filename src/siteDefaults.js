@@ -58,6 +58,12 @@ His engineering work includes system planning, configuration, implementation sup
     { number: '04', title: 'Practice', text: 'Apply concepts with guided exercises.' },
     { number: '05', title: 'Progress', text: 'Strengthen independent thinking.' }
   ],
+  pillars: [
+    { number: 'PILLAR 01', title: 'Plan', text: 'Define your entry, exit, and trading conditions before entering.', image: '' },
+    { number: 'PILLAR 02', title: 'Protect', text: 'Preserve capital with a clear stop-loss and calculated risk.', image: '' },
+    { number: 'PILLAR 03', title: 'Control', text: 'Stay disciplined through changing market conditions.', image: '' },
+    { number: 'PILLAR 04', title: 'Review', text: 'Record, analyse, and learn from every trade outcome.', image: '' }
+  ],
   promises: [
     { title: 'Structured learning' },
     { title: 'Skill-focused' },

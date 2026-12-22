@@ -44,6 +44,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
       'About & Founder': ['about'],
       'Key Numbers': ['stats'],
       'Roadmap & Stages': ['stages', 'promises'],
+      'Four Pillars': ['pillars'],
       'Courses': ['courses'],
       'Testimonials': ['testimonials'],
       'Media Library': ['gallery'],
@@ -54,7 +55,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
       'Footer & Legal': ['footer', 'policies'],
       'Social Links': ['socialLinks', 'registrationLabel', 'communityLabel'],
       'Links': ['socialLinks', 'registrationLabel', 'communityLabel'],
-      'Content': ['popupEnabled', 'popupDelay', 'popupTitle', 'popupText', 'videoUrl', 'gallery', 'testimonials', 'policies', 'brand', 'hero', 'about', 'stats', 'stages', 'promises', 'community', 'footer']
+      'Content': ['popupEnabled', 'popupDelay', 'popupTitle', 'popupText', 'videoUrl', 'gallery', 'testimonials', 'policies', 'brand', 'hero', 'about', 'stats', 'stages', 'pillars', 'promises', 'community', 'footer']
     }
     const targetKeys = groups[section] || [section.toLowerCase()]
     const payload = Object.fromEntries(targetKeys.filter(k => content[k] !== undefined).map(k => [k, content[k]]))
@@ -82,6 +83,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
     'About & Founder': { title: 'Founder Profile & About Details', note: 'Edit Mubarak Ahmad’s background story, portrait images, quote, vision, mission, and engineering career.' },
     'Key Numbers': { title: 'Key Statistics & Metrics', note: 'Manage the statistics counters (e.g. 5+ Years Market Education) displayed across the website.' },
     'Roadmap & Stages': { title: 'Market DNA Learning Stages', note: 'Customize the 5 structured learning stages and feature promises.' },
+    'Four Pillars': { title: 'The Four Pillars of Trading', note: 'Upload or delete images for Plan, Protect, Control, and Review (replaces the + icon), or edit pillar cards.' },
     'Courses': { title: 'Course Outlines & Curriculum', note: 'Update course cards, syllabus modules, topics, descriptions, and learning focuses.' },
     'Testimonials': { title: 'Student Reviews & Ratings', note: 'Add, edit, reorder or remove student reviews and clarity star ratings displayed across the website.' },
     'Media Library': { title: 'Image & Media Repository', note: 'Upload images from your device (saved immediately to cloud storage), copy asset URLs, and manage event gallery photos.' },
