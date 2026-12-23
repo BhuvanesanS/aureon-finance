@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FaFileExcel } from 'react-icons/fa6'
 import './admin.css'
+import AdminDateTimePicker from './AdminDateTimePicker'
 import ContentManager, { EnquiryManager } from './ContentManager'
 import { downloadAdminExcel } from './downloadExcel'
 
@@ -426,12 +427,14 @@ export default function AdminDashboard() {
                 Short description
                 <textarea maxLength="2000" rows="3" value={webinar.description} onChange={(event) => setWebinar({ ...webinar, description: event.target.value })} placeholder="What will attendees learn?" />
               </label>
+              <AdminDateTimePicker
+                label="Date and time"
+                required
+                value={webinar.startsAt}
+                onChange={(val) => setWebinar({ ...webinar, startsAt: val })}
+                helperText={`Saved with time zone: ${webinar.timeZone}`}
+              />
               <div className="admin-form-grid">
-                <label>
-                  Date and time
-                  <input required type="datetime-local" value={webinar.startsAt} onChange={(event) => setWebinar({ ...webinar, startsAt: event.target.value })} />
-                  <small>Saved with time zone: {webinar.timeZone}</small>
-                </label>
                 <label>
                   Duration
                   <select value={webinar.durationMinutes} onChange={(event) => setWebinar({ ...webinar, durationMinutes: Number(event.target.value) })}>
@@ -748,11 +751,14 @@ function SpotlightManager({ items, refresh, setNotice }) {
             Button destination
             <input type="text" maxLength="500" value={form.href} onChange={(event) => setForm({ ...form, href: event.target.value })} placeholder="/courses or https://example.com" />
           </label>
-          <label>
-            Optional end date
-            <input type="datetime-local" value={form.expiresAt} onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} />
-          </label>
         </div>
+        <AdminDateTimePicker
+          label="Optional end date"
+          optional
+          value={form.expiresAt}
+          onChange={(val) => setForm({ ...form, expiresAt: val })}
+          defaultTime="23:30"
+        />
         <div className="admin-form-actions">
           <button className="admin-primary" disabled={busy}>{busy ? 'Saving…' : editingId ? 'Save spotlight' : 'Publish spotlight'}</button>
           {editingId && <button className="admin-secondary" type="button" onClick={reset}>Cancel</button>}

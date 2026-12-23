@@ -138,6 +138,28 @@
 
 /* Media Library Grid */
 .admin-media-uploader { display: grid; gap: 12px; margin-bottom: 24px; padding: 22px; border: 2px dashed #b9ccb3; border-radius: 14px; background: #f3f8f1; text-align: center; }
+
+/* Custom Half-Hour Date & Time Picker */
+.admin-dt-card { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid #d5e2d0; border-radius: 14px; background: #f9fcf7; }
+.admin-dt-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.admin-dt-label { color: #193824; font-size: 12.5px; font-weight: 800; }
+.admin-dt-req { color: #b91c1c; font-style: normal; }
+.admin-dt-clear { min-height: 28px !important; padding: 3px 10px; border: 1px solid #d4dfd0; border-radius: 999px; background: #fff; color: #5b6e5e; font-size: 11px !important; font-weight: 700; }
+.admin-dt-clear:hover { background: #fff1ef; color: #a44134; border-color: #ebc2b9; }
+.admin-dt-section { display: grid; gap: 7px; }
+.admin-dt-sub { color: #5a705d; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; }
+.admin-dt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-dt-chip { min-height: 32px !important; padding: 5px 11px; border: 1px solid #d2dfd0; border-radius: 999px; background: #fff; color: #264831; font-size: 11.5px !important; font-weight: 700; transition: all .15s ease; }
+.admin-dt-chip:hover { border-color: #5b8c52; background: #eef6ea; }
+.admin-dt-chip.active { border-color: #1b512d; background: #1b512d; color: #fff; box-shadow: 0 4px 10px rgba(27, 81, 45, .18); }
+.admin-dt-date-grid { display: grid; grid-template-columns: 1fr 1.3fr 1.1fr; gap: 8px; }
+.admin-dt-field { display: grid !important; gap: 4px !important; }
+.admin-dt-field span { color: #5a705d; font-size: 10.5px; font-weight: 700; }
+.admin-dt-field select, .admin-dt-time-select { min-height: 40px !important; padding: 8px 10px !important; border-radius: 10px !important; font-size: 13px !important; font-weight: 700; }
+.admin-dt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 12px; border: 1px solid #b9d9b4; border-radius: 10px; background: #eaf6e7; color: #174627; font-size: 12px; }
+.admin-dt-empty-note { padding: 8px 12px; border: 1px dashed #d3dfd0; border-radius: 10px; color: #677b6a; font-size: 11.5px; }
+.admin-dt-helper { color: #697d6c; font-size: 10.5px; font-weight: 600; }
+@media (max-width: 580px) { .admin-dt-date-grid { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } }
 .admin-media-uploader h3 { margin: 0; color: #1e4528; font-size: 16px; }
 .admin-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 18px; }
 .admin-media-card { display: flex; flex-direction: column; padding: 12px; border: 1px solid #dfe7dc; border-radius: 12px; background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.03); }
