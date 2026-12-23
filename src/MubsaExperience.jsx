@@ -974,28 +974,18 @@ export default function MubsaExperience() {
   }, [isAdminRoute])
 
   useEffect(() => {
-    if (!loaded || path !== '/' || seen.current || modal || !content.popupEnabled) return
-    let dismissed = false
-    try {
-      dismissed = sessionStorage.getItem('mubsa-welcome') === 'seen'
-    } catch {}
-    if (dismissed) return
+    const isHomePath = path === '/' || path === '/index.html'
+    if (!loaded || !isHomePath || seen.current || modal || !content.popupEnabled) return
+    const parsedDelay = Number(content.popupDelay)
+    const delayMs = (Number.isFinite(parsedDelay) && parsedDelay >= 1 ? parsedDelay : 4) * 1000
     const timer = setTimeout(() => {
       seen.current = true
-      try {
-        sessionStorage.setItem('mubsa-welcome', 'seen')
-      } catch {}
       setModal({ type: 'welcome' })
-    }, content.popupDelay * 1000)
+    }, delayMs)
     return () => clearTimeout(timer)
   }, [loaded, path, modal, content.popupEnabled, content.popupDelay])
 
   const close = () => {
-    if (modal?.type === 'welcome') {
-      try {
-        sessionStorage.setItem('mubsa-welcome', 'seen')
-      } catch {}
-    }
     setModal(null)
   }
 
