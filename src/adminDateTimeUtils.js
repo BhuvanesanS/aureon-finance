@@ -41,6 +41,54 @@ export function getDaysInMonth(month, year) {
   return 31
 }
 
+export function getEligibleYears(referenceDate = new Date(), spanYears = 3) {
+  const baseYear = referenceDate.getFullYear()
+  return Array.from({ length: spanYears + 1 }, (_, i) => baseYear + i)
+}
+
+export function getEligibleMonthsForYear(year, referenceDate = new Date()) {
+  if (!year || Number(year) !== referenceDate.getFullYear()) {
+    return MONTH_OPTIONS
+  }
+  const minMonth = referenceDate.getMonth() + 1
+  return MONTH_OPTIONS.filter((m) => m.value >= minMonth)
+}
+
+export function getEligibleDaysForMonth(month, year, referenceDate = new Date()) {
+  if (!month) {
+    return Array.from({ length: 31 }, (_, i) => i + 1)
+  }
+  const maxDays = getDaysInMonth(Number(month), Number(year || referenceDate.getFullYear()))
+  const isCurrentMonth =
+    Number(year) === referenceDate.getFullYear() &&
+    Number(month) === referenceDate.getMonth() + 1
+  const minDay = isCurrentMonth ? referenceDate.getDate() : 1
+  const days = []
+  for (let d = minDay; d <= maxDays; d += 1) {
+    days.push(d)
+  }
+  return days
+}
+
+export function isSameLocalDay(year, month, day, referenceDate = new Date()) {
+  return (
+    Number(year) === referenceDate.getFullYear() &&
+    Number(month) === referenceDate.getMonth() + 1 &&
+    Number(day) === referenceDate.getDate()
+  )
+}
+
+export function getEligibleTimeSlotsForDate({ year, month, day }, referenceDate = new Date()) {
+  if (!year || !month || !day || !isSameLocalDay(year, month, day, referenceDate)) {
+    return HALF_HOUR_SLOTS
+  }
+  const nowMinutes = referenceDate.getHours() * 60 + referenceDate.getMinutes()
+  return HALF_HOUR_SLOTS.filter((slot) => {
+    const [h, m] = slot.value.split(':').map(Number)
+    return h * 60 + m > nowMinutes
+  })
+}
+
 export function parseLocalDateTime(value) {
   const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/)
   if (!match) return null

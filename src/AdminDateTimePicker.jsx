@@ -1,11 +1,12 @@
 import {
-  HALF_HOUR_SLOTS,
-  MONTH_OPTIONS,
   QUICK_TIME_SLOTS,
   buildLocalDateTime,
   formatLocalDateTimePreview,
   formatSlot12h,
-  getDaysInMonth,
+  getEligibleDaysForMonth,
+  getEligibleMonthsForYear,
+  getEligibleTimeSlotsForDate,
+  getEligibleYears,
   offsetDateParts,
   parseLocalDateTime,
 } from './adminDateTimeUtils'
@@ -20,8 +21,7 @@ export default function AdminDateTimePicker({
   defaultTime = '19:30',
 }) {
   const now = new Date()
-  const baseYear = now.getFullYear()
-  const years = [baseYear, baseYear + 1, baseYear + 2, baseYear + 3]
+  const years = getEligibleYears(now, 3)
   const parsed = parseLocalDateTime(value)
 
   const selectedYear = parsed?.year || ''
@@ -29,29 +29,57 @@ export default function AdminDateTimePicker({
   const selectedDay = parsed?.day || ''
   const selectedTime = parsed?.time || ''
 
-  const maxDays = selectedMonth && selectedYear
-    ? getDaysInMonth(selectedMonth, selectedYear)
-    : 31
+  const eligibleMonths = getEligibleMonthsForYear(selectedYear || years[0], now)
+  const eligibleDays = getEligibleDaysForMonth(selectedMonth, selectedYear || years[0], now)
+  const eligibleSlots = getEligibleTimeSlotsForDate(
+    { year: selectedYear, month: selectedMonth, day: selectedDay },
+    now,
+  )
+  const quickSlots = QUICK_TIME_SLOTS.filter((slot) =>
+    eligibleSlots.some((s) => s.value === slot),
+  )
+  const todaySlots = getEligibleTimeSlotsForDate(offsetDateParts(0, now), now)
 
-  const timeOptions = selectedTime && !HALF_HOUR_SLOTS.some(s => s.value === selectedTime)
-    ? [{ value: selectedTime, label: `${formatSlot12h(selectedTime)} (saved)` }, ...HALF_HOUR_SLOTS]
-    : HALF_HOUR_SLOTS
+  const timeOptions = selectedTime && !eligibleSlots.some((s) => s.value === selectedTime)
+    ? [{ value: selectedTime, label: `${formatSlot12h(selectedTime)} (past / saved)` }, ...eligibleSlots]
+    : eligibleSlots
 
   const commit = (next) => {
     const fallbackDate = offsetDateParts(1, now)
-    const y = next.year !== undefined ? next.year : (parsed?.year || fallbackDate.year)
-    const m = next.month !== undefined ? next.month : (parsed?.month || fallbackDate.month)
-    const d = next.day !== undefined ? next.day : (parsed?.day || fallbackDate.day)
-    const t = next.time !== undefined ? next.time : (parsed?.time || defaultTime)
+    let y = next.year !== undefined ? next.year : (parsed?.year || fallbackDate.year)
+    let m = next.month !== undefined ? next.month : (parsed?.month || fallbackDate.month)
+    let d = next.day !== undefined ? next.day : (parsed?.day || fallbackDate.day)
+    let t = next.time !== undefined ? next.time : (parsed?.time || defaultTime)
     if (!y || !m || !d || !t) {
       onChange('')
       return
     }
-    onChange(buildLocalDateTime({ year: Number(y), month: Number(m), day: Number(d), time: t }))
+    y = Number(y)
+    m = Number(m)
+    d = Number(d)
+
+    const validMonths = getEligibleMonthsForYear(y, now)
+    if (!validMonths.some((opt) => opt.value === m)) {
+      m = validMonths[0].value
+    }
+
+    const validDays = getEligibleDaysForMonth(m, y, now)
+    if (d < validDays[0]) {
+      d = validDays[0]
+    } else if (d > validDays[validDays.length - 1]) {
+      d = validDays[validDays.length - 1]
+    }
+
+    const validSlots = getEligibleTimeSlotsForDate({ year: y, month: m, day: d }, now)
+    if (validSlots.length > 0 && !validSlots.some((s) => s.value === t)) {
+      t = validSlots[0].value
+    }
+
+    onChange(buildLocalDateTime({ year: y, month: m, day: d, time: t }))
   }
 
   const presets = [
-    { label: 'Today', days: 0 },
+    ...(todaySlots.length > 0 ? [{ label: 'Today', days: 0 }] : []),
     { label: 'Tomorrow', days: 1 },
     { label: '+3 Days', days: 3 },
     { label: '+1 Week', days: 7 },
@@ -102,7 +130,7 @@ export default function AdminDateTimePicker({
             onChange={(e) => commit({ day: e.target.value ? Number(e.target.value) : '' })}
           >
             <option value="">DD</option>
-            {Array.from({ length: maxDays }, (_, idx) => idx + 1).map((d) => (
+            {eligibleDays.map((d) => (
               <option key={d} value={d}>{String(d).padStart(2, '0')}</option>
             ))}
           </select>
@@ -116,7 +144,7 @@ export default function AdminDateTimePicker({
             onChange={(e) => commit({ month: e.target.value ? Number(e.target.value) : '' })}
           >
             <option value="">Month</option>
-            {MONTH_OPTIONS.map((m) => (
+            {eligibleMonths.map((m) => (
               <option key={m.value} value={m.value}>{m.label}</option>
             ))}
           </select>
@@ -139,18 +167,20 @@ export default function AdminDateTimePicker({
 
       <div className="admin-dt-section">
         <span className="admin-dt-sub">Time (30-min intervals)</span>
-        <div className="admin-dt-chips">
-          {QUICK_TIME_SLOTS.map((slot) => (
-            <button
-              key={slot}
-              type="button"
-              className={`admin-dt-chip${selectedTime === slot ? ' active' : ''}`}
-              onClick={() => commit({ time: slot })}
-            >
-              {formatSlot12h(slot)}
-            </button>
-          ))}
-        </div>
+        {quickSlots.length > 0 && (
+          <div className="admin-dt-chips">
+            {quickSlots.map((slot) => (
+              <button
+                key={slot}
+                type="button"
+                className={`admin-dt-chip${selectedTime === slot ? ' active' : ''}`}
+                onClick={() => commit({ time: slot })}
+              >
+                {formatSlot12h(slot)}
+              </button>
+            ))}
+          </div>
+        )}
         <select
           aria-label={`${label} Time Slot`}
           className="admin-dt-time-select"
@@ -170,7 +200,7 @@ export default function AdminDateTimePicker({
         </div>
       ) : (
         <div className="admin-dt-empty-note">
-          {optional ? 'No end date set (stays active until removed).' : 'Pick a date and a 30-minute time slot above.'}
+          {optional ? 'No end date set (stays active until removed).' : 'Pick a future date and a 30-minute time slot above.'}
         </div>
       )}
 
