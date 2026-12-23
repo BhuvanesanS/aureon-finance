@@ -571,7 +571,7 @@ function normalizeHeroImage(content) {
 
 function mergeContentSections(previousContent, incoming) {
   const merged = { ...defaultContent, ...previousContent, ...incoming }
-  for (const key of ['brand', 'hero', 'about', 'contact', 'community', 'footer']) {
+  for (const key of ['brand', 'hero', 'about', 'contact', 'community', 'footer', 'sections']) {
     if (incoming && typeof incoming[key] === 'object' && incoming[key] !== null && !Array.isArray(incoming[key])) {
       merged[key] = { ...defaultContent[key], ...(previousContent?.[key] || {}), ...incoming[key] }
     }

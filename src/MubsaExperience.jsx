@@ -784,6 +784,7 @@ export default function MubsaExperience() {
 
   usePageMotion(path)
   const content = { ...defaults, ...data.content }
+  const sections = { ...defaults.sections, ...(content.sections || {}) }
   const courses = content.courses || defaults.courses
   const brandName = content.brand?.shortName || content.brand?.name || 'Mubsa Fin Institute'
   const { phone = '', email = '' } = content.contact || defaults.contact
@@ -1198,14 +1199,14 @@ export default function MubsaExperience() {
               <section className="m-section" id="about-intro">
                 <div className={content.hero?.workshopImage ? 'm-about-intro-grid' : undefined} style={content.hero?.workshopImage ? undefined : { maxWidth: '840px' }}>
                   <div>
-                    <p className="m-kicker">{content.brand?.descriptor || 'LEARN THE LANGUAGE OF MARKET'}</p>
-                    <h2>Discover the mechanics of the markets</h2>
+                    <p className="m-kicker">{sections.introKicker}</p>
+                    <h2>{sections.introTitle}</h2>
                     <p style={{ fontSize: '16px', lineHeight: '1.8' }}>
-                      From foundational concepts to advanced analytical methodologies, explore structured programmes covering technical analysis, trading strategies, market behaviour, and risk management. Gain the knowledge, strengthen your market understanding and shape your own strategy.
+                      {sections.introText}
                     </p>
                     <div style={{ marginTop: '28px' }}>
                       <button className="m-btn" onClick={() => go('/courses')}>
-                        Explore the Curriculum <FaArrowRight />
+                        {sections.introCta} <FaArrowRight />
                       </button>
                     </div>
                   </div>
@@ -1240,9 +1241,9 @@ export default function MubsaExperience() {
               {/* The Four Pillars of Trading */}
               <section className="m-section m-tone" id="learning-process">
                 <div className="m-heading">
-                  <p className="m-kicker">THE FOUR PILLARS OF TRADING</p>
-                  <h2>Plan · Protect · Control · Review.</h2>
-                  <p>Follow these four principles to trade with clarity, discipline, and responsibility.</p>
+                  <p className="m-kicker">{sections.pillarsKicker}</p>
+                  <h2>{sections.pillarsTitle}</h2>
+                  <p>{sections.pillarsSubtitle}</p>
                 </div>
                 <div className="m-pillar-tree" aria-label="The four pillars of trading">
                   <div className="m-pillars-grid">
@@ -1265,9 +1266,9 @@ export default function MubsaExperience() {
               {/* The Knowledge Map */}
               <section className="m-section" id="services">
                 <div className="m-heading">
-                  <p className="m-kicker">THE KNOWLEDGE MAP</p>
-                  <h2>Inside Our Curriculum</h2>
-                  <p>From Market Fundamentals to Advanced Analysis. Learn with purpose. Progress with knowledge.</p>
+                  <p className="m-kicker">{sections.curriculumKicker}</p>
+                  <h2>{sections.curriculumTitle}</h2>
+                  <p>{sections.curriculumSubtitle}</p>
                 </div>
                 <div className="m-course-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '28px' }}>
                   {courses.map((c, i) => (
@@ -1281,7 +1282,7 @@ export default function MubsaExperience() {
                 </div>
                 <div className="m-center" style={{ marginTop: '40px', textAlign: 'center' }}>
                   <button className="m-btn secondary" onClick={() => go('/enquire')}>
-                    Help me choose a course
+                    {sections.choiceCta}
                   </button>
                 </div>
               </section>
@@ -1289,19 +1290,19 @@ export default function MubsaExperience() {
               {/* Choice & Where Should I Start */}
               <section className="m-section m-intro m-tone">
                 <div>
-                  <h2>Let's Make the Right Choice</h2>
+                  <h2>{sections.choiceTitle}</h2>
                   <p>
-                    Begin with the foundations, build your analytical skills, or explore advanced methods. Choose the level that fits what you have studied so far.
+                    {sections.choiceText}
                   </p>
                 </div>
                 <div>
-                  <h2>Where should I start?</h2>
+                  <h2>{sections.startTitle}</h2>
                   <p>
-                    Not sure which level suits you? Request a guidance session, our team will confirm availability and guide in selecting the right programme for you.
+                    {sections.startText}
                   </p>
                   <div className="m-actions">
                     <button className="m-btn" onClick={() => go('/enquire')}>
-                      Request Course Guidance <FaArrowRight />
+                      {sections.startCta} <FaArrowRight />
                     </button>
                   </div>
                 </div>
@@ -1380,8 +1381,8 @@ export default function MubsaExperience() {
               {/* Vision and Mission */}
               <section className="m-section m-tone">
                 <div className="m-heading">
-                  <p className="m-kicker">OUR PURPOSE</p>
-                  <h2>Clear vision. Meaningful mission.</h2>
+                  <p className="m-kicker">{sections.purposeKicker}</p>
+                  <h2>{sections.purposeTitle}</h2>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '32px', marginTop: '36px' }}>
                   <div className="m-card">
@@ -1460,8 +1461,8 @@ export default function MubsaExperience() {
               {/* Stats / Experience numbers */}
               <section className="m-section">
                 <div className="m-heading">
-                  <p className="m-kicker">PRACTICAL BACKGROUND</p>
-                  <h2>EXPERIENCE BUILT THROUGH LEARNING, PRACTICE & EDUCATION</h2>
+                  <p className="m-kicker">{sections.statsKicker}</p>
+                  <h2>{sections.statsTitle}</h2>
                 </div>
                 <div className="m-stats-grid">
                   {(content.stats && content.stats.length ? content.stats : [

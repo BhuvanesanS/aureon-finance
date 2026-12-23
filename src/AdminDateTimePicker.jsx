@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   QUICK_TIME_SLOTS,
   buildLocalDateTime,
@@ -20,7 +21,7 @@ export default function AdminDateTimePicker({
   helperText = '',
   defaultTime = '19:30',
 }) {
-  const now = new Date()
+  const [now] = useState(() => new Date())
   const years = getEligibleYears(now, 3)
   const parsed = parseLocalDateTime(value)
 

@@ -219,6 +219,7 @@ export default function ContentEditors({ section, content, field }) {
   const promises = content.promises || []
   const community = content.community || {}
   const footer = content.footer || {}
+  const sections = content.sections || {}
 
   // BRANDING & LOGO
   if (section === 'Branding & Logo') {
@@ -343,6 +344,55 @@ export default function ContentEditors({ section, content, field }) {
         <button type="button" className="admin-secondary" disabled={stats.length >= 12} onClick={() => field('stats', [...stats, { number: '10+', label: 'New Metric' }])}>
           Add Statistic Card
         </button>
+      </>
+    )
+  }
+
+  // PAGE HEADINGS & COPY
+  if (section === 'Page Headings') {
+    const setSec = (key, val) => field('sections', { ...sections, [key]: val })
+    return (
+      <>
+        <p className="admin-muted">Customize all section headings, kickers, intro paragraphs, and CTA labels across the public website.</p>
+        <h3>Homepage Market Intro</h3>
+        <div className="admin-form-grid">
+          <TextField label="Intro kicker" maxLength={120} value={sections.introKicker} onChange={val => setSec('introKicker', val)} />
+          <TextField label="Intro button label" maxLength={80} value={sections.introCta} onChange={val => setSec('introCta', val)} />
+        </div>
+        <TextField label="Intro headline" maxLength={200} value={sections.introTitle} onChange={val => setSec('introTitle', val)} />
+        <TextField label="Intro description" multiline rows={3} maxLength={1200} value={sections.introText} onChange={val => setSec('introText', val)} />
+
+        <h3 style={{ marginTop: '24px' }}>Four Pillars Section Heading</h3>
+        <div className="admin-form-grid">
+          <TextField label="Pillars kicker" maxLength={120} value={sections.pillarsKicker} onChange={val => setSec('pillarsKicker', val)} />
+          <TextField label="Pillars heading" maxLength={200} value={sections.pillarsTitle} onChange={val => setSec('pillarsTitle', val)} />
+        </div>
+        <TextField label="Pillars subtitle" maxLength={500} value={sections.pillarsSubtitle} onChange={val => setSec('pillarsSubtitle', val)} />
+
+        <h3 style={{ marginTop: '24px' }}>Curriculum &amp; Guidance Callouts</h3>
+        <div className="admin-form-grid">
+          <TextField label="Curriculum kicker" maxLength={120} value={sections.curriculumKicker} onChange={val => setSec('curriculumKicker', val)} />
+          <TextField label="Curriculum heading" maxLength={200} value={sections.curriculumTitle} onChange={val => setSec('curriculumTitle', val)} />
+        </div>
+        <TextField label="Curriculum subtitle" maxLength={500} value={sections.curriculumSubtitle} onChange={val => setSec('curriculumSubtitle', val)} />
+        <div className="admin-form-grid">
+          <TextField label="Right choice heading" maxLength={200} value={sections.choiceTitle} onChange={val => setSec('choiceTitle', val)} />
+          <TextField label="Right choice CTA" maxLength={80} value={sections.choiceCta} onChange={val => setSec('choiceCta', val)} />
+        </div>
+        <TextField label="Right choice text" maxLength={500} value={sections.choiceText} onChange={val => setSec('choiceText', val)} />
+        <div className="admin-form-grid">
+          <TextField label="Where to start heading" maxLength={200} value={sections.startTitle} onChange={val => setSec('startTitle', val)} />
+          <TextField label="Where to start CTA" maxLength={80} value={sections.startCta} onChange={val => setSec('startCta', val)} />
+        </div>
+        <TextField label="Where to start text" maxLength={500} value={sections.startText} onChange={val => setSec('startText', val)} />
+
+        <h3 style={{ marginTop: '24px' }}>About Page Headings</h3>
+        <div className="admin-form-grid">
+          <TextField label="Purpose kicker" maxLength={120} value={sections.purposeKicker} onChange={val => setSec('purposeKicker', val)} />
+          <TextField label="Purpose heading" maxLength={200} value={sections.purposeTitle} onChange={val => setSec('purposeTitle', val)} />
+          <TextField label="Stats kicker" maxLength={120} value={sections.statsKicker} onChange={val => setSec('statsKicker', val)} />
+          <TextField label="Stats heading" maxLength={200} value={sections.statsTitle} onChange={val => setSec('statsTitle', val)} />
+        </div>
       </>
     )
   }

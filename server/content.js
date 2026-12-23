@@ -227,5 +227,31 @@ export function validateContent(input) {
     copyright: text(footer.copyright ?? defaultContent.footer?.copyright ?? 'Mubsa Fin Institute. All rights reserved.', 200)
   }
 
+  // Page section headings & copy validation
+  const sectionsInput = input.sections ?? defaultContent.sections ?? {}
+  const defSections = defaultContent.sections || {}
+  result.sections = {
+    introKicker: text(sectionsInput.introKicker ?? defSections.introKicker, 120) || defSections.introKicker,
+    introTitle: text(sectionsInput.introTitle ?? defSections.introTitle, 200) || defSections.introTitle,
+    introText: text(sectionsInput.introText ?? defSections.introText, 1200) || defSections.introText,
+    introCta: text(sectionsInput.introCta ?? defSections.introCta, 80) || defSections.introCta,
+    pillarsKicker: text(sectionsInput.pillarsKicker ?? defSections.pillarsKicker, 120) || defSections.pillarsKicker,
+    pillarsTitle: text(sectionsInput.pillarsTitle ?? defSections.pillarsTitle, 200) || defSections.pillarsTitle,
+    pillarsSubtitle: text(sectionsInput.pillarsSubtitle ?? defSections.pillarsSubtitle, 500) || defSections.pillarsSubtitle,
+    curriculumKicker: text(sectionsInput.curriculumKicker ?? defSections.curriculumKicker, 120) || defSections.curriculumKicker,
+    curriculumTitle: text(sectionsInput.curriculumTitle ?? defSections.curriculumTitle, 200) || defSections.curriculumTitle,
+    curriculumSubtitle: text(sectionsInput.curriculumSubtitle ?? defSections.curriculumSubtitle, 500) || defSections.curriculumSubtitle,
+    choiceTitle: text(sectionsInput.choiceTitle ?? defSections.choiceTitle, 200) || defSections.choiceTitle,
+    choiceText: text(sectionsInput.choiceText ?? defSections.choiceText, 500) || defSections.choiceText,
+    choiceCta: text(sectionsInput.choiceCta ?? defSections.choiceCta, 80) || defSections.choiceCta,
+    startTitle: text(sectionsInput.startTitle ?? defSections.startTitle, 200) || defSections.startTitle,
+    startText: text(sectionsInput.startText ?? defSections.startText, 500) || defSections.startText,
+    startCta: text(sectionsInput.startCta ?? defSections.startCta, 80) || defSections.startCta,
+    purposeKicker: text(sectionsInput.purposeKicker ?? defSections.purposeKicker, 120) || defSections.purposeKicker,
+    purposeTitle: text(sectionsInput.purposeTitle ?? defSections.purposeTitle, 200) || defSections.purposeTitle,
+    statsKicker: text(sectionsInput.statsKicker ?? defSections.statsKicker, 120) || defSections.statsKicker,
+    statsTitle: text(sectionsInput.statsTitle ?? defSections.statsTitle, 200) || defSections.statsTitle,
+  }
+
   return result
 }

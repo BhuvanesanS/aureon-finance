@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { FaFileExcel } from 'react-icons/fa6'
+import { FaFileExcel, FaWhatsapp } from 'react-icons/fa6'
 import ContentEditors from './ContentEditors'
 import { downloadAdminExcel } from './downloadExcel'
+import { buildWhatsAppInviteUrl } from './whatsappInvite'
 
 async function request(path, options = {}) {
   const res = await fetch(path, {
@@ -45,6 +46,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
       'Key Numbers': ['stats'],
       'Roadmap & Stages': ['stages', 'promises'],
       'Four Pillars': ['pillars'],
+      'Page Headings': ['sections'],
       'Courses': ['courses'],
       'Testimonials': ['testimonials'],
       'Media Library': ['gallery'],
@@ -55,7 +57,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
       'Footer & Legal': ['footer', 'policies'],
       'Social Links': ['socialLinks', 'registrationLabel', 'communityLabel'],
       'Links': ['socialLinks', 'registrationLabel', 'communityLabel'],
-      'Content': ['popupEnabled', 'popupDelay', 'popupTitle', 'popupText', 'videoUrl', 'gallery', 'testimonials', 'policies', 'brand', 'hero', 'about', 'stats', 'stages', 'pillars', 'promises', 'community', 'footer']
+      'Content': ['popupEnabled', 'popupDelay', 'popupTitle', 'popupText', 'videoUrl', 'gallery', 'testimonials', 'policies', 'brand', 'hero', 'about', 'stats', 'stages', 'pillars', 'promises', 'community', 'footer', 'sections']
     }
     const targetKeys = groups[section] || [section.toLowerCase()]
     const payload = Object.fromEntries(targetKeys.filter(k => content[k] !== undefined).map(k => [k, content[k]]))
@@ -84,6 +86,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
     'Key Numbers': { title: 'Key Statistics & Metrics', note: 'Manage the statistics counters (e.g. 5+ Years Market Education) displayed across the website.' },
     'Roadmap & Stages': { title: 'Market DNA Learning Stages', note: 'Customize the 5 structured learning stages and feature promises.' },
     'Four Pillars': { title: 'The Four Pillars of Trading', note: 'Upload or delete images for Plan, Protect, Control, and Review (replaces the + icon), or edit pillar cards.' },
+    'Page Headings': { title: 'Page Headings & Section Copy', note: 'Edit section headings, kickers, subtitles, and CTA button labels across the Home and About pages.' },
     'Courses': { title: 'Course Outlines & Curriculum', note: 'Update course cards, syllabus modules, topics, descriptions, and learning focuses.' },
     'Testimonials': { title: 'Student Reviews & Ratings', note: 'Add, edit, reorder or remove student reviews and clarity star ratings displayed across the website.' },
     'Media Library': { title: 'Image & Media Repository', note: 'Upload images from your device (saved immediately to cloud storage), copy asset URLs, and manage event gallery photos.' },
@@ -123,7 +126,7 @@ export default function ContentManager({ section = 'Content', onPublished }) {
   )
 }
 
-export function EnquiryManager({ bookings, totalClients = bookings.length, refresh }) {
+export function EnquiryManager({ bookings, totalClients = bookings.length, whatsappUrl = '', refresh }) {
   const [notice, setNotice] = useState({ type: '', text: '' })
   const [busy, setBusy] = useState('')
   const [exportingScope, setExportingScope] = useState('')
@@ -202,40 +205,64 @@ export function EnquiryManager({ bookings, totalClients = bookings.length, refre
               <tr>
                 <th>Reference / Name</th>
                 <th>Contact</th>
-                <th>Course / Message</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bookings.map(b => (
-                <tr key={b.id}>
-                  <td>
-                    {b.reference}<br />
-                    <strong>{b.fullName}</strong>
-                  </td>
-                  <td>
-                    {b.email}<br />
-                    {b.phone}
-                  </td>
-                  <td>
-                    {b.kind === 'webinar-interest' ? 'Next webinar updates' : b.course}
-                    {b.city && <p>{b.city}{b.profession && <> · {b.profession}</>}</p>}
-                    <p style={{ whiteSpace: 'pre-wrap', maxWidth: 400 }}>{b.message}</p>
-                  </td>
-                  <td>
-                    <select
-                      aria-label={`Status for ${b.fullName}`}
-                      value={b.status}
-                      disabled={busy === b.id}
-                      onChange={e => update(b.id, e.target.value)}
-                    >
-                      {['requested', 'contacted', 'closed'].map(s => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                  </td>
+                  <th>Course / Message</th>
+                  <th>Status</th>
+                  <th>WhatsApp</th>
                 </tr>
-              ))}
+              </thead>
+              <tbody>
+                {bookings.map(b => {
+                  const waInvite = buildWhatsAppInviteUrl({
+                    phone: b.phone,
+                    name: b.fullName,
+                    contextLabel: b.kind === 'webinar-interest' ? 'upcoming Mubsa webinars' : b.course,
+                    groupUrl: whatsappUrl,
+                  })
+                  return (
+                  <tr key={b.id}>
+                    <td>
+                      {b.reference}<br />
+                      <strong>{b.fullName}</strong>
+                    </td>
+                    <td>
+                      {b.email}<br />
+                      {b.phone}
+                    </td>
+                    <td>
+                      {b.kind === 'webinar-interest' ? 'Next webinar updates' : b.course}
+                      {b.city && <p>{b.city}{b.profession && <> · {b.profession}</>}</p>}
+                      <p style={{ whiteSpace: 'pre-wrap', maxWidth: 400 }}>{b.message}</p>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Status for ${b.fullName}`}
+                        value={b.status}
+                        disabled={busy === b.id}
+                        onChange={e => update(b.id, e.target.value)}
+                      >
+                        {['requested', 'contacted', 'closed'].map(s => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      {waInvite ? (
+                        <a
+                          href={waInvite}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="admin-wa-btn"
+                          title={whatsappUrl ? 'Open WhatsApp with community group invite link' : 'Open WhatsApp chat'}
+                        >
+                          <FaWhatsapp aria-hidden="true" /> Send Invite
+                        </a>
+                      ) : (
+                        <span>—</span>
+                      )}
+                    </td>
+                  </tr>
+                  )
+                })}
             </tbody>
           </table>
         </div>

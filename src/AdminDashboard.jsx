@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FaFileExcel } from 'react-icons/fa6'
+import { FaFileExcel, FaWhatsapp } from 'react-icons/fa6'
 import './admin.css'
 import AdminDateTimePicker from './AdminDateTimePicker'
 import ContentManager, { EnquiryManager } from './ContentManager'
 import { downloadAdminExcel } from './downloadExcel'
+import { buildWhatsAppInviteUrl } from './whatsappInvite'
 
 const emptyWebinar = () => ({ title: '', description: '', startsAt: '', durationMinutes: 60, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata', speaker: 'Instructor name', status: 'published', joinUrl: '', registrationUrl: '', ctaLabel: '', createZoom: false })
 const formatDate = (value, zone = 'Asia/Kolkata') => new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })
@@ -24,6 +25,7 @@ const TABS = [
   { id: 'Key Numbers', label: 'Key Stats' },
   { id: 'Roadmap & Stages', label: 'DNA Stages' },
   { id: 'Four Pillars', label: 'Four Pillars' },
+  { id: 'Page Headings', label: 'Page Headings' },
   { id: 'Courses', label: 'Courses' },
   { id: 'Testimonials', label: 'Testimonials' },
   { id: 'Media Library', label: 'Media Library' },
@@ -370,6 +372,7 @@ export default function AdminDashboard() {
                   ['Key Numbers', '📊', 'Key Stats & Metrics', 'Customize statistics counters (e.g. 5+ Years Market Education, 100+ Webinars).'],
                   ['Roadmap & Stages', '🛤️', 'Market DNA Stages', 'Configure the 5 learning roadmap steps (Learn, Analyse, Plan, Practice, Progress).'],
                   ['Four Pillars', '🏛️', 'Four Pillars of Trading', 'Upload or remove images (replacing the + icon) and edit Plan, Protect, Control, and Review cards.'],
+                  ['Page Headings', '📝', 'Page Headings & Copy', 'Edit section headings, subtitles, intro paragraphs, and CTA labels across the website.'],
                   ['Testimonials', '⭐', 'Student Reviews', 'Manage learner testimonials, feedback quotes, and 5-star ratings.'],
                   ['Popups & Banners', '🔔', 'Popups & Banners', 'Configure welcome registration modal, popup delay, and YouTube insight video.'],
                   ['Contact', '📞', 'Contact & Location', 'Edit office location, email, phone numbers, and official website URL.'],
@@ -555,10 +558,19 @@ export default function AdminDashboard() {
                       <th>Webinar</th>
                       <th>Confirmation</th>
                       <th>Registered</th>
+                      <th>WhatsApp</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.registrations.map((item) => (
+                    {data.registrations.map((item) => {
+                      const webinarTitle = data.webinars.find((event) => event.id === item.webinarId)?.title || 'Mubsa webinar'
+                      const waInvite = buildWhatsAppInviteUrl({
+                        phone: item.phone,
+                        name: item.name,
+                        contextLabel: webinarTitle,
+                        groupUrl: data.settings?.whatsappUrl || '',
+                      })
+                      return (
                       <tr key={item.id}>
                         <td><strong>{item.name}</strong></td>
                         <td>{item.email}<br />{item.phone}</td>
@@ -569,8 +581,24 @@ export default function AdminDashboard() {
                           <span className={`delivery-status ${item.delivery?.whatsapp || 'pending'}`}>WhatsApp: {item.delivery?.whatsapp || 'pending'}</span>
                         </td>
                         <td>{formatDate(item.createdAt)}</td>
+                        <td>
+                          {waInvite ? (
+                            <a
+                              href={waInvite}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="admin-wa-btn"
+                              title={data.settings?.whatsappUrl ? 'Open WhatsApp with community group invite link' : 'Open WhatsApp chat'}
+                            >
+                              <FaWhatsapp aria-hidden="true" /> Send Invite
+                            </a>
+                          ) : (
+                            <span>—</span>
+                          )}
+                        </td>
                       </tr>
-                    ))}
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -587,6 +615,7 @@ export default function AdminDashboard() {
           <EnquiryManager
             bookings={data.bookings}
             totalClients={totalClientRecords}
+            whatsappUrl={data.settings?.whatsappUrl || ''}
             refresh={loadDashboard}
           />
         )}
