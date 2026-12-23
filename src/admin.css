@@ -161,6 +161,10 @@
 .admin-dt-helper { color: #697d6c; font-size: 10.5px; font-weight: 600; }
 .admin-wa-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid #b4dec0; border-radius: 999px; background: #e9f8ee; color: #166534; font-size: 11px; font-weight: 800; text-decoration: none; white-space: nowrap; transition: background .15s ease, transform .15s ease; }
 .admin-wa-btn:hover { background: #15803d; color: #fff; border-color: #15803d; transform: translateY(-1px); }
+.admin-mail-list { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; margin-top: 12px; }
+.admin-mail-pill { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #e0e8de; border-radius: 10px; background: #fbfdfb; font-size: 12px; }
+.admin-mail-pill strong { color: #193824; }
+.admin-mail-pill span { color: #4b6351; font-family: 'DM Mono', monospace; font-size: 11px; word-break: break-all; }
 @media (max-width: 580px) { .admin-dt-date-grid { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } }
 .admin-media-uploader h3 { margin: 0; color: #1e4528; font-size: 16px; }
 .admin-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 18px; }

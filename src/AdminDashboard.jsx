@@ -3,6 +3,7 @@ import { FaFileExcel, FaWhatsapp } from 'react-icons/fa6'
 import './admin.css'
 import AdminDateTimePicker from './AdminDateTimePicker'
 import ContentManager, { EnquiryManager } from './ContentManager'
+import EmailCampaignPanel from './EmailCampaignPanel'
 import { downloadAdminExcel } from './downloadExcel'
 import { buildWhatsAppInviteUrl } from './whatsappInvite'
 
@@ -39,6 +40,7 @@ const TABS = [
   { id: 'Spotlights', label: 'Spotlights' },
   { id: 'Registrations', label: 'Registrations' },
   { id: 'Enquiries', label: 'Enquiries' },
+  { id: 'Send Mail', label: 'Send Mail' },
   { id: 'Settings', label: 'API & Links' },
 ]
 
@@ -378,6 +380,7 @@ export default function AdminDashboard() {
                   ['Contact', '📞', 'Contact & Location', 'Edit office location, email, phone numbers, and official website URL.'],
                   ['Footer & Legal', '⚖️', 'Footer & Policy Pages', 'Customize footer disclaimers, copyright notice, and legal policy pages.'],
                   ['Webinars', '📅', 'Webinar Management', 'Create and schedule upcoming seminars with Zoom integration.'],
+                  ['Send Mail', '✉️', 'Send Mail & Invites', 'Pick any seminar or audience and send invites/reminders once to all unique emails.'],
                 ].map(([targetTab, icon, title, desc]) => (
                   <button type="button" className="admin-quick-card" key={targetTab} onClick={() => selectTab(targetTab)}>
                     <div className="admin-quick-icon" aria-hidden="true">{icon}</div>
@@ -620,6 +623,15 @@ export default function AdminDashboard() {
           />
         )}
 
+        {tab === 'Send Mail' && (
+          <EmailCampaignPanel
+            webinars={data.webinars || []}
+            registrations={data.registrations || []}
+            bookings={data.bookings || []}
+            whatsappUrl={data.settings?.whatsappUrl || ''}
+          />
+        )}
+
         {tab === 'Settings' && (
           <section className="admin-settings-grid">
             <form className="admin-panel admin-form" onSubmit={saveSettings}>
@@ -663,6 +675,7 @@ export default function AdminDashboard() {
           'Spotlights',
           'Registrations',
           'Enquiries',
+          'Send Mail',
           'Settings'
         ].includes(tab) && (
           <ContentManager key={tab} section={tab} onPublished={loadDashboard} />

@@ -493,6 +493,45 @@ async function zoomRequest(path, options = {}) {
   return response.status === 204 ? null : response.json()
 }
 
+export function collectEmailRecipients(store, { audienceType, webinarId = '' }) {
+  const registrations = Array.isArray(store?.registrations) ? store.registrations : []
+  const bookings = Array.isArray(store?.bookings) ? store.bookings : []
+  const rawList = []
+
+  if (audienceType === 'webinar' && webinarId) {
+    for (const r of registrations) {
+      if (r.webinarId === webinarId && r.email) {
+        rawList.push({ name: r.name || '', email: r.email })
+      }
+    }
+  } else if (audienceType === 'all-registrations') {
+    for (const r of registrations) {
+      if (r.email) rawList.push({ name: r.name || '', email: r.email })
+    }
+  } else if (audienceType === 'all-enquiries') {
+    for (const b of bookings) {
+      if (b.email) rawList.push({ name: b.fullName || '', email: b.email })
+    }
+  } else if (audienceType === 'all-clients') {
+    for (const r of registrations) {
+      if (r.email) rawList.push({ name: r.name || '', email: r.email })
+    }
+    for (const b of bookings) {
+      if (b.email) rawList.push({ name: b.fullName || '', email: b.email })
+    }
+  }
+
+  const deduped = new Map()
+  for (const item of rawList) {
+    const cleanEmail = String(item.email || '').trim().toLowerCase()
+    if (!isValidEmail(cleanEmail)) continue
+    if (!deduped.has(cleanEmail)) {
+      deduped.set(cleanEmail, { name: normalise(item.name, 120) || 'Learner', email: cleanEmail })
+    }
+  }
+  return Array.from(deduped.values())
+}
+
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
@@ -984,6 +1023,103 @@ export function createApiServer() {
             settings.whatsappUrl = whatsappUrl
           })
           reply(200, { settings: { telegramUrl, whatsappUrl } })
+          return
+        }
+
+        if (method === 'POST' && url.pathname === '/api/admin/send-email') {
+          const payload = await readJson(request, 200_000)
+          const audienceType = ['webinar', 'all-registrations', 'all-enquiries', 'all-clients'].includes(payload.audienceType)
+            ? payload.audienceType
+            : 'webinar'
+          const webinarId = normalise(payload.webinarId, 100)
+          const subject = normalise(payload.subject, 200)
+          const message = typeof payload.message === 'string' ? payload.message.trim().slice(0, 5000) : ''
+          const includeWebinarDetails = payload.includeWebinarDetails !== false
+          const includeWhatsAppGroup = payload.includeWhatsAppGroup === true
+
+          if (subject.length < 3 || message.length < 10) {
+            reply(422, { message: 'Enter an email subject (min 3 chars) and message body (min 10 chars).' })
+            return
+          }
+          if (audienceType === 'webinar' && !webinarId) {
+            reply(422, { message: 'Select a seminar / webinar from the dropdown.' })
+            return
+          }
+
+          const store = await readStore()
+          const webinar = webinarId ? (store.webinars || []).find((w) => w.id === webinarId) : null
+          if (audienceType === 'webinar' && !webinar) {
+            reply(404, { message: 'Selected seminar / webinar was not found.' })
+            return
+          }
+
+          const recipients = collectEmailRecipients(store, { audienceType, webinarId })
+          if (!recipients.length) {
+            reply(422, { message: 'No collected email IDs found for the selected audience.' })
+            return
+          }
+
+          const { RESEND_API_KEY, MAIL_FROM } = runtimeEnv
+          if (!RESEND_API_KEY || !MAIL_FROM) {
+            reply(503, {
+              message: 'Email provider is not configured on the server. Set RESEND_API_KEY and MAIL_FROM to send bulk emails.',
+              totalRecipients: recipients.length,
+            })
+            return
+          }
+
+          const formattedMessageHtml = escapeHtml(message).replace(/\r?\n/g, '<br />')
+          let webinarBlockHtml = ''
+          if (includeWebinarDetails && webinar) {
+            const formattedDate = escapeHtml(new Date(webinar.startsAt).toLocaleString('en-IN', {
+              dateStyle: 'long',
+              timeStyle: 'short',
+              timeZone: webinar.timeZone || 'Asia/Kolkata',
+            }))
+            const linkUrl = webinar.joinUrl || webinar.registrationUrl || ''
+            webinarBlockHtml = `<div style="margin:16px 0;padding:14px 16px;border-left:4px solid #1b512d;background:#f5f8f2;">
+              <p style="margin:0 0 6px;"><strong>${escapeHtml(webinar.title)}</strong></p>
+              <p style="margin:0 0 6px;">Date &amp; Time: ${formattedDate} (${escapeHtml(webinar.timeZone || 'Asia/Kolkata')})</p>
+              ${webinar.speaker ? `<p style="margin:0 0 6px;">Speaker: ${escapeHtml(webinar.speaker)}</p>` : ''}
+              ${linkUrl ? `<p style="margin:6px 0 0;"><a href="${escapeHtml(linkUrl)}">Join / Register for Session</a></p>` : ''}
+            </div>`
+          }
+
+          const groupUrl = includeWhatsAppGroup ? (store.settings?.whatsappUrl || '') : ''
+          const whatsappBlockHtml = groupUrl
+            ? `<p style="margin:16px 0 0;"><strong>Join our WhatsApp Community Group:</strong> <a href="${escapeHtml(groupUrl)}">${escapeHtml(groupUrl)}</a></p>`
+            : ''
+
+          let sentCount = 0
+          let failedCount = 0
+          for (const recipient of recipients) {
+            try {
+              const res = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  from: MAIL_FROM,
+                  to: [recipient.email],
+                  subject,
+                  html: `<p>Hello ${escapeHtml(recipient.name)},</p><p>${formattedMessageHtml}</p>${webinarBlockHtml}${whatsappBlockHtml}<p style="margin-top:18px;color:#556;">— Mubsa Fin Institute</p>`,
+                }),
+                signal: AbortSignal.timeout(10_000),
+              })
+              if (res.ok) sentCount += 1
+              else failedCount += 1
+            } catch {
+              failedCount += 1
+            }
+          }
+
+          reply(200, {
+            totalRecipients: recipients.length,
+            sentCount,
+            failedCount,
+            message: failedCount === 0
+              ? `Email sent to ${sentCount} unique recipient${sentCount === 1 ? '' : 's'}.`
+              : `Sent to ${sentCount} of ${recipients.length} recipients (${failedCount} failed).`,
+          })
           return
         }
 
