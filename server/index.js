@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { defaultContent, validateContent } from './content.js'
 import { createClientExportWorkbook } from './excel.js'
+import { isValidEmail, isValidMobileNumber } from '../src/formValidation.js'
 
 const staticDirectory = resolve('dist')
 let runtimeEnv = process.env
@@ -364,8 +365,8 @@ function validateImagePayload(ext, buffer) {
 }
 
 const normalise = (value, max = 500) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : ''
-const emailIsValid = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
-const phoneIsValid = (value, minDigits = 7) => /^\+?[\d\s().-]{7,30}$/.test(value) && value.replace(/\D/g, '').length >= minDigits
+const emailIsValid = (value) => isValidEmail(value)
+const phoneIsValid = (value) => isValidMobileNumber(value)
 const isFutureDate = (value) => Number.isFinite(Date.parse(value)) && Date.parse(value) > Date.now()
 const isTimeZone = (value) => {
   try { new Intl.DateTimeFormat('en-US', { timeZone: value }).format(); return true }

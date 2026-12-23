@@ -1,4 +1,5 @@
 import { defaultContent } from '../src/siteDefaults.js'
+import { isValidEmail, isValidMobileNumber } from '../src/formValidation.js'
 export { defaultContent }
 
 export function validateContent(input) {
@@ -74,8 +75,8 @@ export function validateContent(input) {
     if (!websiteValid(website)) throw new Error('Enter a valid website domain or HTTPS URL.')
     result.contact.website = website
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.contact.email)) throw new Error('Enter a valid contact email.')
-  if (!/^\+?[\d\s().-]{7,30}$/.test(result.contact.phone) || result.contact.phone.replace(/\D/g, '').length < 7) throw new Error('Enter a valid contact phone number.')
+  if (!isValidEmail(result.contact.email)) throw new Error('Enter a valid contact email.')
+  if (!isValidMobileNumber(result.contact.phone)) throw new Error('Enter a valid 10-digit Indian or international contact phone number.')
 
   result.registrationLabel = required(input.registrationLabel ?? defaultContent.registrationLabel, 60, 'a registration button label')
   result.communityLabel = required(input.communityLabel ?? defaultContent.communityLabel, 60, 'a community button label')

@@ -28,7 +28,7 @@ test('public forms, admin, publication and persistence work together', async () 
     assert.equal(config.popupEnabled,true)
     assert.equal((await call('/api/admin/content','PUT',config)).status,401)
     config.popupTitle='Test welcome'
-    config.contact={title:'Talk to our team',description:'Updated contact description',location:'Test office',website:'customdomain.com',email:'team@example.test',phone:'+910000000000'}
+    config.contact={title:'Talk to our team',description:'Updated contact description',location:'Test office',website:'customdomain.com',email:'team@example.test',phone:'+919876543210'}
     config.faqs=[{category:'Seminars',question:'When is the session?',answer:'See the published schedule.'}]
     config.socialLinks=[{label:'Instagram',url:'https://www.instagram.com/example'}]
     config.registrationLabel='Register here'
@@ -64,10 +64,10 @@ test('public forms, admin, publication and persistence work together', async () 
     assert.equal((await call(`/api/admin/webinars/${webinar.id}`,'PATCH',{...webinar,status:'published',joinUrl:'https://zoom.us/j/987654321'},true)).status,200)
     assert.equal((await call('/api/site-content')).data.webinar.joinUrl,'https://zoom.us/j/987654321')
     assert.equal((await call('/api/webinar-registrations','POST',{webinarId:webinar.id})).status,422)
-    const signup=await call('/api/webinar-registrations','POST',{webinarId:webinar.id,name:'Local Test',email:'local@example.test',phone:'+910000000000',city:'Other',profession:'Other',consent:true})
+    const signup=await call('/api/webinar-registrations','POST',{webinarId:webinar.id,name:'Local Test',email:'local@example.test',phone:'+919876543210',city:'Other',profession:'Other',consent:true})
     assert.equal(signup.status,201)
     assert.equal(signup.data.delivery.email,'not_configured')
-    const booking=await call('/api/booking-requests','POST',{fullName:'Local Test',email:'local@example.test',phone:'0000000000',course:'Foundations Course',message:'Local test only',consent:true})
+    const booking=await call('/api/booking-requests','POST',{fullName:'Local Test',email:'local@example.test',phone:'9876543210',course:'Foundations Course',message:'Local test only',consent:true})
     assert.equal(booking.status,201)
     let dashboard=await call('/api/admin/dashboard','GET',null,true)
     assert.equal(dashboard.data.registrations.length,1)
@@ -94,8 +94,8 @@ test('public forms, admin, publication and persistence work together', async () 
     published=(await call('/api/site-content')).data
     assert.equal(published.webinars.find(w => w.id === seminar.data.webinar.id).startsAt,revised.startsAt)
     assert.equal(published.webinars.find(w => w.id === seminar.data.webinar.id).registrationUrl,'')
-    assert.equal((await call('/api/webinar-registrations','POST',{webinarId:seminar.data.webinar.id,name:'Seminar Test',email:'seminar@example.test',phone:'+910000000000',city:'Other',profession:'Other',consent:true})).status,201)
-    const interest={fullName:'Webinar Interest',email:'interest@example.test',phone:'+910000000000',kind:'webinar-interest',course:'Foundations Course',city:'Dubai',profession:'Educator',consent:true}
+    assert.equal((await call('/api/webinar-registrations','POST',{webinarId:seminar.data.webinar.id,name:'Seminar Test',email:'seminar@example.test',phone:'+919876543210',city:'Other',profession:'Other',consent:true})).status,201)
+    const interest={fullName:'Webinar Interest',email:'interest@example.test',phone:'+919876543210',kind:'webinar-interest',course:'Foundations Course',city:'Dubai',profession:'Educator',consent:true}
     const enquiry=await call('/api/booking-requests','POST',interest)
     assert.equal(enquiry.status,201)
     assert.equal((await call('/api/booking-requests','POST',{...interest,city:'Invalid city'})).status,422)

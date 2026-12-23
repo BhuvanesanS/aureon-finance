@@ -21,6 +21,7 @@ import {
 } from 'react-icons/fa6'
 import AdminDashboard from './AdminDashboard'
 import { defaultContent as defaults } from './siteDefaults'
+import { validateContactFields } from './formValidation'
 import './experience.css'
 import { AnnouncementTicker, WebinarPanel } from './WebinarExperience'
 import { SocialDock, BackToTop, WhatsAppPanel } from './ReferenceInteractions'
@@ -175,6 +176,15 @@ function WebinarRegistrationForm({ webinar, onClose }) {
   async function submit(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
+    const clientErrors = validateContactFields({
+      name: values.fullName,
+      email: values.email,
+      phone: values.phone,
+    })
+    if (Object.keys(clientErrors).length) {
+      setStatus({ error: 'Please correct the highlighted information.', errors: clientErrors })
+      return
+    }
     setStatus({ busy: true })
     try {
       const isLiveWebinar = Boolean(webinar?.id)
@@ -312,6 +322,15 @@ function CourseGuidanceForm({ initialCourse = '', onClose }) {
   async function submit(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
+    const clientErrors = validateContactFields({
+      name: values.fullName,
+      email: values.email,
+      phone: values.phone,
+    })
+    if (Object.keys(clientErrors).length) {
+      setStatus({ error: 'Please correct the highlighted information.', errors: clientErrors })
+      return
+    }
     setStatus({ busy: true })
     try {
       const messageBody = `Current Experience Level: ${values.experienceLevel || 'Not specified'}\nPreferred Contact Method: ${values.contactMethod || 'Email'}\n\nWhat Would You Like to Learn:\n${values.learnTopics || 'Not specified'}`
@@ -386,7 +405,7 @@ function CourseGuidanceForm({ initialCourse = '', onClose }) {
 
         <label>
           3. Contact Number (with country code)
-          <input name="phone" autoComplete="tel" type="tel" placeholder="+91 99999 99999" minLength="7" maxLength="30" required />
+          <input name="phone" autoComplete="tel" type="tel" placeholder="+91 98765 43210" minLength="10" maxLength="30" required />
           {error('phone')}
         </label>
 
@@ -463,6 +482,15 @@ function ContactForm() {
   async function submit(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
+    const clientErrors = validateContactFields({
+      name: values.fullName,
+      email: values.email,
+      phone: values.phone,
+    })
+    if (Object.keys(clientErrors).length) {
+      setStatus({ error: 'Please correct the highlighted information.', errors: clientErrors })
+      return
+    }
     setStatus({ busy: true })
     try {
       const body = {
@@ -520,7 +548,7 @@ function ContactForm() {
       </div>
       <label>
         Phone / WhatsApp
-        <input name="phone" autoComplete="tel" type="tel" placeholder="Include country code" minLength="7" maxLength="30" required />
+        <input name="phone" autoComplete="tel" type="tel" placeholder="Include country code, e.g. +91 98765 43210" minLength="10" maxLength="30" required />
         {error('phone')}
       </label>
       <label>
