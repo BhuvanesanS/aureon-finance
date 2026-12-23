@@ -72,6 +72,7 @@ export default function EmailCampaignPanel({
   const [includeWhatsAppGroup, setIncludeWhatsAppGroup] = useState(initialCopy.includeWhatsAppGroup)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [needsResendSetup, setNeedsResendSetup] = useState(false)
   const [notice, setNotice] = useState({ type: '', text: '' })
 
   const recipients = useMemo(() => {
@@ -146,6 +147,7 @@ export default function EmailCampaignPanel({
   const sendCampaign = async (event) => {
     event.preventDefault()
     setBusy(true)
+    setNeedsResendSetup(false)
     setNotice({ type: '', text: '' })
     try {
       const res = await fetch('/api/admin/send-email', {
@@ -163,6 +165,7 @@ export default function EmailCampaignPanel({
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        if (res.status === 503) setNeedsResendSetup(true)
         throw new Error(data.message || `Failed to send email (${res.status}).`)
       }
       setNotice({ type: 'success', text: data.message || `Email sent to ${data.sentCount} recipients.` })
@@ -172,6 +175,17 @@ export default function EmailCampaignPanel({
       setBusy(false)
     }
   }
+
+  const mailtoBccUrl = useMemo(() => {
+    if (!recipients.length) return ''
+    const bcc = recipients.map((r) => r.email).join(',')
+    const webinarLine = includeWebinarDetails && selectedWebinar
+      ? `\n\n${selectedWebinar.title}\n${selectedWebinar.joinUrl || selectedWebinar.registrationUrl || ''}`
+      : ''
+    const waLine = includeWhatsAppGroup && whatsappUrl ? `\n\nWhatsApp Group: ${whatsappUrl}` : ''
+    const body = `${message}${webinarLine}${waLine}`
+    return `mailto:?bcc=${encodeURIComponent(bcc)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+  }, [recipients, subject, message, includeWebinarDetails, selectedWebinar, includeWhatsAppGroup, whatsappUrl])
 
   return (
     <section className="admin-webinar-layout">
@@ -303,6 +317,15 @@ export default function EmailCampaignPanel({
         </div>
 
         {notice.text && <p className={`admin-notice ${notice.type}`} role="status">{notice.text}</p>}
+
+        {needsResendSetup && mailtoBccUrl && (
+          <div className="admin-notice" style={{ borderColor: '#d5e2d0', background: '#f5f9f2', color: '#1b4328' }}>
+            <strong>Send via your Email App while Resend is being configured:</strong>{' '}
+            <a href={mailtoBccUrl} style={{ color: '#15803d', fontWeight: 800, textDecoration: 'underline' }}>
+              Open in Default Mail App (BCC {recipients.length} {recipients.length === 1 ? 'email' : 'emails'}) →
+            </a>
+          </div>
+        )}
       </form>
 
       <aside className="admin-panel">
